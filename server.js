@@ -663,6 +663,45 @@ async function initSchema() {
     )`);
     await pool.query(`ALTER TABLE daily_closes ADD COLUMN IF NOT EXISTS other_income NUMERIC(10,2) DEFAULT 0`);
 
+    // day_closes — ปิดยอดประจำวัน (แบบล็อกยอด) ใช้ตารางใหม่ เพราะ daily_closes เดิมมีโครงสร้างสองแบบชนกัน
+    await pool.query(`CREATE TABLE IF NOT EXISTS day_closes (
+      id SERIAL PRIMARY KEY,
+      branch_id INTEGER NOT NULL REFERENCES branches(id),
+      close_date DATE NOT NULL,
+      status VARCHAR(10) NOT NULL DEFAULT 'closed',
+      bill_count INTEGER DEFAULT 0,
+      sales_total NUMERIC(12,2) DEFAULT 0,
+      cash_actual NUMERIC(12,2) DEFAULT 0,
+      transfer_actual NUMERIC(12,2) DEFAULT 0,
+      total_actual NUMERIC(12,2) DEFAULT 0,
+      diff NUMERIC(12,2) DEFAULT 0,
+      broken_eggs INTEGER DEFAULT 0,
+      broken_price NUMERIC(8,2) DEFAULT 4.5,
+      stock_counted BOOLEAN DEFAULT false,
+      note TEXT,
+      closed_by INTEGER REFERENCES users(id),
+      closed_at TIMESTAMPTZ DEFAULT NOW(),
+      reopen_count INTEGER DEFAULT 0,
+      reopened_by INTEGER REFERENCES users(id),
+      reopened_at TIMESTAMPTZ,
+      reopen_reason TEXT,
+      UNIQUE(branch_id, close_date)
+    )`);
+    await pool.query(`CREATE TABLE IF NOT EXISTS day_close_log (
+      id SERIAL PRIMARY KEY,
+      branch_id INTEGER,
+      close_date DATE,
+      action VARCHAR(20) NOT NULL,
+      reason TEXT,
+      detail JSONB DEFAULT '{}',
+      user_id INTEGER,
+      created_at TIMESTAMPTZ DEFAULT NOW()
+    )`);
+    for (const col of ['cash_system','transfer_system','qr_system','credit_system','qr_actual','diff_cash','diff_transfer','diff_qr','online_system','online_actual','diff_online']) {
+      await pool.query(`ALTER TABLE day_closes ADD COLUMN IF NOT EXISTS ${col} NUMERIC(12,2) DEFAULT 0`);
+    }
+    await pool.query(`ALTER TABLE day_closes ADD COLUMN IF NOT EXISTS split_ok BOOLEAN DEFAULT true`);
+
     // company_settings
     await pool.query(`CREATE TABLE IF NOT EXISTS company_settings (
       id SERIAL PRIMARY KEY,
@@ -1453,6 +1492,11 @@ async function generateSaleNo(branchCode) {
 
 app.post('/api/sales', auth, async (req, res) => {
   const { branch_id, branch_code, contact_id, member_id, sale_channel, items, discount, member_discount, payment_methods, shift_id, note } = req.body;
+  // วันนี้ปิดยอดแล้ว → ห้ามขายเพิ่ม (ให้เจ้าของเปิดแก้ไขก่อน) ไม่งั้นยอดที่ปิดไปจะเพี้ยน
+  try {
+    const closedR = await pool.query(`SELECT 1 FROM day_closes WHERE branch_id=$1 AND close_date=CURRENT_DATE AND status='closed'`, [parseInt(branch_id) || 0]);
+    if (closedR.rows.length) return res.status(409).json({ error: 'ปิดยอดวันนี้แล้ว ขายเพิ่มไม่ได้ (ให้เจ้าของเปิดแก้ไขก่อน)' });
+  } catch (e) { console.error('close-guard error:', e.message); }
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
@@ -1460,6 +1504,20 @@ app.post('/api/sales', auth, async (req, res) => {
     let subtotal = 0;
     for (const item of items) subtotal += item.qty_set * item.price_per_set;
     const total = subtotal - (discount||0) - (member_discount||0);
+    // ตรวจช่องทางจ่าย: ต้องเป็น cash/transfer/qr/credit และยอดรวมต้องเท่ากับยอดบิล (เงินสดหักเงินทอนแล้ว)
+    {
+      const okMethods = ['cash', 'transfer', 'qr', 'online', 'credit'];
+      const pms = Array.isArray(payment_methods) ? payment_methods : [];
+      let paid = 0, bad = false;
+      for (const pm of pms) {
+        const a = parseFloat(pm.amount);
+        if (!okMethods.includes(pm.method) || !(a >= 0)) bad = true; else paid += a;
+      }
+      if (bad || Math.abs(paid - total) > 0.01) {
+        await client.query('ROLLBACK');
+        return res.status(400).json({ error: 'ยอดชำระไม่ตรงกับยอดบิล (บิล ' + total.toFixed(2) + ' / ชำระ ' + paid.toFixed(2) + ')' });
+      }
+    }
     const sale = await client.query('INSERT INTO sales (sale_no,branch_id,shift_id,contact_id,member_id,sale_channel,cashier_id,subtotal,discount,member_discount,total,payment_methods,note) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING id', [sale_no, branch_id, shift_id||null, contact_id||null, member_id||null, sale_channel||'retail', req.user.id, subtotal, discount||0, member_discount||0, total, JSON.stringify(payment_methods||[]), note]);
     const saleId = sale.rows[0].id;
     let totalEggs = 0;
@@ -2168,134 +2226,237 @@ async function doUpload() {
 });
 
 // ============================================================
-// DAILY CLOSE API
+// DAILY CLOSE — ปิดยอดประจำวัน + ล็อกยอด
+//  - ผู้จัดการกรอกเงินจริงก่อน แล้วระบบจึงเปิดเผยส่วนต่าง (ไม่แสดงยอดระบบตอนกรอก)
+//  - ยอดระบบคำนวณจากฐานข้อมูลฝั่ง server เสมอ ไม่รับตัวเลขจากหน้าจอ
+//  - ปิดแล้วล็อก แก้ไม่ได้ เฉพาะเจ้าของ/แอดมินที่ "เปิดแก้ไข" พร้อมเหตุผล และมี log ทุกครั้ง
 // ============================================================
-app.get('/api/daily-close/prepare', auth, async (req, res) => {
-  // ดึงข้อมูลสำหรับเตรียมปิดยอดวันนี้
-  const { branch_id, date } = req.query;
-  const closeDate = date || new Date().toISOString().slice(0,10);
-  const bid = parseInt(branch_id) || req.user.branch_id;
-  if (!bid) return res.status(400).json({ error: 'กรุณาระบุสาขา' });
+const DC_CLOSE_ROLES = ['owner', 'admin', 'manager'];
+const DC_ADMIN_ROLES = ['owner', 'admin'];
+const DC_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+function bkkToday() { return new Date(Date.now() + 7 * 3600 * 1000).toISOString().slice(0, 10); }
+function dcBranchOk(user, bid) { return DC_ADMIN_ROLES.includes(user.role) || parseInt(user.branch_id) === bid; }
+function dcNum(v) { const n = parseFloat(v); return isFinite(n) ? n : 0; }
+function dcRound2(n) { return Math.round(n * 100) / 100; }
+
+// ยอดตามระบบ — คำนวณจากฐานข้อมูลเท่านั้น (แยกตามช่องทางจ่าย: เงินสด/โอน/QR/เงินเชื่อ)
+async function dcSystemFigures(bid, date) {
+  const t = await pool.query(
+    `SELECT COUNT(*) AS bills, COALESCE(SUM(total),0) AS total
+     FROM sales WHERE branch_id=$1 AND sale_date=$2 AND status='completed'`, [bid, date]);
+  const m = await pool.query(
+    `SELECT pm->>'method' AS method, COALESCE(SUM((pm->>'amount')::numeric),0) AS amt
+     FROM sales s, jsonb_array_elements(COALESCE(s.payment_methods,'[]'::jsonb)) pm
+     WHERE s.branch_id=$1 AND s.sale_date=$2 AND s.status='completed' GROUP BY 1`, [bid, date]);
+  const by = { cash: 0, transfer: 0, qr: 0, online: 0, credit: 0 };
+  m.rows.forEach(r => { if (by[r.method] !== undefined) by[r.method] = dcRound2(parseFloat(r.amt) || 0); });
+  const salesTotal = dcRound2(parseFloat(t.rows[0].total) || 0);
+  const methodsTotal = by.cash + by.transfer + by.qr + by.online + by.credit;
+  let counted = false;
+  try {
+    const c = await pool.query(
+      `SELECT 1 FROM stock_counts WHERE branch_id=$1 AND count_date=$2 AND session_type='close' LIMIT 1`, [bid, date]);
+    counted = c.rows.length > 0;
+  } catch (e) { counted = false; }
+  return {
+    bill_count: parseInt(t.rows[0].bills) || 0,
+    sales_total: salesTotal,
+    cash_system: by.cash, transfer_system: by.transfer, qr_system: by.qr, online_system: by.online, credit_system: by.credit,
+    // วันเก่าที่บันทึกก่อนมีการแยกช่องทางจ่าย ยอดแยกช่องทางจะไม่ครบ → เทียบเฉพาะยอดรวม
+    split_ok: Math.abs(methodsTotal - salesTotal) < 0.01,
+    stock_counted: counted,
+  };
+}
+
+async function dcLog(bid, date, action, userId, reason, detail) {
+  try {
+    await pool.query(
+      `INSERT INTO day_close_log (branch_id, close_date, action, reason, detail, user_id) VALUES ($1,$2,$3,$4,$5,$6)`,
+      [bid, date, action, reason || null, JSON.stringify(detail || {}), userId || null]);
+  } catch (e) { console.error('day_close_log error:', e.message); }
+}
+
+// สถานะการปิดยอดของสาขา/วัน — ก่อนปิด ผู้จัดการจะไม่เห็นยอดระบบ
+app.get('/api/daily-close/status', auth, async (req, res) => {
+  const bid = parseInt(req.query.branch_id);
+  const date = req.query.date;
+  if (!bid || !DC_DATE_RE.test(date || '')) return res.status(400).json({ error: 'กรุณาระบุสาขาและวันที่' });
+  if (!dcBranchOk(req.user, bid)) return res.status(403).json({ error: 'ไม่มีสิทธิ์ดูสาขานี้' });
+  try {
+    const isAdmin = DC_ADMIN_ROLES.includes(req.user.role);
+    const sys = await dcSystemFigures(bid, date);
+    const r = await pool.query(
+      `SELECT dc.*, to_char(dc.close_date,'YYYY-MM-DD') AS close_date_str, u.full_name AS closed_by_name, ru.full_name AS reopened_by_name
+       FROM day_closes dc
+       LEFT JOIN users u ON dc.closed_by=u.id
+       LEFT JOIN users ru ON dc.reopened_by=ru.id
+       WHERE dc.branch_id=$1 AND dc.close_date=$2`, [bid, date]);
+    const row = r.rows[0] || null;
+    const closed = !!(row && row.status === 'closed');
+    const out = {
+      branch_id: bid, date, closed,
+      status: row ? row.status : 'open',
+      bill_count: sys.bill_count,
+      stock_counted: sys.stock_counted,
+      can_close: DC_CLOSE_ROLES.includes(req.user.role),
+      is_admin: isAdmin,
+      is_future: date > bkkToday(),
+    };
+    if (closed) out.close = row;                       // ปิดแล้วจึงเปิดเผยตัวเลขทั้งหมด
+    else {
+      if (isAdmin) {                                      // เจ้าของ/แอดมินดูยอดระบบก่อนได้
+        out.system_total = sys.sales_total;
+        out.system_methods = { cash: sys.cash_system, transfer: sys.transfer_system, qr: sys.qr_system, online: sys.online_system, credit: sys.credit_system, split_ok: sys.split_ok };
+      }
+      if (row && row.status === 'reopened') {
+        out.reopened = { reason: row.reopen_reason, by: row.reopened_by_name, at: row.reopened_at, count: row.reopen_count };
+      }
+    }
+    res.json(out);
+  } catch (e) { console.error(e); res.status(500).json({ error: e.message }); }
+});
+
+// รายการสินค้าที่ขายในวันนั้น (แสดงเฉพาะหลังปิดแล้ว หรือเจ้าของ/แอดมิน)
+app.get('/api/daily-close/sales-items', auth, async (req, res) => {
+  const bid = parseInt(req.query.branch_id);
+  const date = req.query.date;
+  if (!bid || !DC_DATE_RE.test(date || '')) return res.status(400).json({ error: 'กรุณาระบุสาขาและวันที่' });
+  if (!dcBranchOk(req.user, bid)) return res.status(403).json({ error: 'ไม่มีสิทธิ์ดูสาขานี้' });
+  try {
+    if (!DC_ADMIN_ROLES.includes(req.user.role)) {
+      const c = await pool.query(`SELECT 1 FROM day_closes WHERE branch_id=$1 AND close_date=$2 AND status='closed'`, [bid, date]);
+      if (!c.rows.length) return res.status(403).json({ error: 'ดูได้หลังปิดยอดแล้วเท่านั้น' });
+    }
+    const r = await pool.query(
+      `SELECT p.name AS product_name, p.is_egg, COALESCE(SUM(si.qty_unit),0) AS qty_sold,
+              COALESCE(SUM(si.qty_set*si.price_per_set),0) AS revenue
+       FROM sale_items si JOIN products p ON si.product_id=p.id JOIN sales s ON si.sale_id=s.id
+       WHERE s.sale_date=$1 AND s.branch_id=$2 AND s.status='completed'
+       GROUP BY p.id, p.name, p.is_egg ORDER BY qty_sold DESC`, [date, bid]);
+    res.json({ items: r.rows });
+  } catch (e) { console.error(e); res.status(500).json({ error: e.message }); }
+});
+
+// ปิดยอด — ล็อกทันที
+app.post('/api/daily-close', auth, role(...DC_CLOSE_ROLES), async (req, res) => {
+  const bid = parseInt(req.body.branch_id);
+  const date = req.body.close_date;
+  if (!bid || !DC_DATE_RE.test(date || '')) return res.status(400).json({ error: 'กรุณาระบุสาขาและวันที่' });
+  if (!dcBranchOk(req.user, bid)) return res.status(403).json({ error: 'ไม่มีสิทธิ์ปิดยอดสาขานี้' });
+  if (date > bkkToday()) return res.status(400).json({ error: 'ปิดยอดล่วงหน้าไม่ได้' });
+
+  const cash = dcNum(req.body.cash_actual);
+  const transfer = dcNum(req.body.transfer_actual);
+  const qr = dcNum(req.body.qr_actual);
+  const online = dcNum(req.body.online_actual);
+  if (cash < 0 || transfer < 0 || qr < 0 || online < 0) return res.status(400).json({ error: 'จำนวนเงินต้องไม่ติดลบ' });
+  const brokenEggs = Math.max(0, parseInt(req.body.broken_eggs) || 0);
+  const brokenPrice = dcNum(req.body.broken_price) || 4.5;
+  const note = String(req.body.note || '').slice(0, 1000) || null;
 
   try {
-    // 1. ยอดขายวันนี้ แยกช่องทาง
-    const salesR = await pool.query(`
-      SELECT
-        COALESCE(SUM(CASE WHEN pm->>'method'='cash' THEN (pm->>'amount')::numeric ELSE 0 END),0) AS cash_total,
-        COALESCE(SUM(CASE WHEN pm->>'method'='transfer' THEN (pm->>'amount')::numeric ELSE 0 END),0) AS transfer_total,
-        COALESCE(SUM(CASE WHEN pm->>'method' NOT IN ('cash','transfer','credit') THEN (pm->>'amount')::numeric ELSE 0 END),0) AS other_total,
-        COUNT(s.id) AS bill_count,
-        COALESCE(SUM(s.total),0) AS total_sales
-      FROM sales s
-      LEFT JOIN LATERAL jsonb_array_elements(COALESCE(s.payment_methods,'[]'::jsonb)) AS pm ON true
-      WHERE s.branch_id=$1 AND s.sale_date=$2 AND s.status='completed'
-    `, [bid, closeDate]);
-
-    // 2. สต๊อกไข่ปัจจุบัน
-    const stockR = await pool.query(`
-      SELECT p.code, p.name, p.is_egg,
-        COALESCE(s.qty_unit,0) AS qty_current,
-        pc.name AS category_name
-      FROM products p
-      LEFT JOIN stock s ON s.product_id=p.id AND s.branch_id=$1
-      LEFT JOIN product_categories pc ON p.category_id=pc.id
-      WHERE p.active=true AND p.is_egg=true
-      ORDER BY p.code
-    `, [bid]);
-
-    // 3. ยอดขายไข่แต่ละเบอร์วันนี้
-    const eggSalesR = await pool.query(`
-      SELECT p.code, p.name, COALESCE(SUM(si.qty_unit),0) AS sold_qty
-      FROM sale_items si
-      JOIN products p ON si.product_id=p.id
-      JOIN sales s ON si.sale_id=s.id
-      WHERE s.branch_id=$1 AND s.sale_date=$2 AND s.status='completed' AND p.is_egg=true
-      GROUP BY p.id, p.code, p.name ORDER BY p.code
-    `, [bid, closeDate]);
-
-    // 4. รับเข้าวันนี้
-    const receiveR = await pool.query(`
-      SELECT p.code, COALESCE(SUM(sri.qty_unit),0) AS received_qty
-      FROM stock_receipt_items sri
-      JOIN products p ON sri.product_id=p.id
-      JOIN stock_receipts sr ON sri.receipt_id=sr.id
-      WHERE sr.branch_id=$1 AND DATE(sr.created_at)=$2 AND sr.status='approved'
-      GROUP BY p.id, p.code
-    `, [bid, closeDate]);
-
-    // 5. กะปัจจุบัน (opening cash)
-    const shiftR = await pool.query(`
-      SELECT * FROM shifts WHERE branch_id=$1 AND (
-        (status='open') OR (status='closed' AND DATE(close_time)=$2)
-      ) ORDER BY open_time DESC LIMIT 1
-    `, [bid, closeDate]);
-
-    const sales = salesR.rows[0];
-    const eggSalesMap = {};
-    eggSalesR.rows.forEach(r => eggSalesMap[r.code] = parseInt(r.sold_qty)||0);
-    const receiveMap = {};
-    receiveR.rows.forEach(r => receiveMap[r.code] = parseInt(r.received_qty)||0);
-
-    // รวม egg data
-    const eggItems = stockR.rows.map(p => ({
-      code: p.code,
-      name: p.name,
-      qty_current: parseInt(p.qty_current)||0,
-      sold_today: eggSalesMap[p.code]||0,
-      received_today: receiveMap[p.code]||0,
-      // qty_open = qty_current + sold - received (ย้อนกลับ)
-      qty_open: (parseInt(p.qty_current)||0) + (eggSalesMap[p.code]||0) - (receiveMap[p.code]||0),
-    }));
-
-    res.json({
-      date: closeDate,
-      branch_id: bid,
-      sales: {
-        bill_count: parseInt(sales.bill_count)||0,
-        cash: parseFloat(sales.cash_total)||0,
-        transfer: parseFloat(sales.transfer_total)||0,
-        other: parseFloat(sales.other_total)||0,
-        total: parseFloat(sales.total_sales)||0,
-      },
-      opening_cash: shiftR.rows[0] ? parseFloat(shiftR.rows[0].opening_cash)||0 : 0,
-      egg_items: eggItems,
+    const sys = await dcSystemFigures(bid, date);
+    const totalActual = dcRound2(cash + transfer + qr + online);
+    // เงินที่ควรได้รับจริง = ยอดขาย − เงินเชื่อ (ยังไม่ได้รับเงิน)
+    const expectedReceived = dcRound2(sys.sales_total - sys.credit_system);
+    const diff = dcRound2(totalActual - expectedReceived);
+    const dCash = dcRound2(cash - sys.cash_system);
+    const dTransfer = dcRound2(transfer - sys.transfer_system);
+    const dQr = dcRound2(qr - sys.qr_system);
+    const dOnline = dcRound2(online - sys.online_system);
+    const r = await pool.query(
+      `INSERT INTO day_closes
+         (branch_id, close_date, status, bill_count, sales_total, cash_system, transfer_system, qr_system, credit_system, split_ok,
+          cash_actual, transfer_actual, qr_actual, total_actual, diff, diff_cash, diff_transfer, diff_qr,
+          broken_eggs, broken_price, stock_counted, note, closed_by, closed_at, online_system, online_actual, diff_online)
+       VALUES ($1,$2,'closed',$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,NOW(),$23,$24,$25)
+       ON CONFLICT (branch_id, close_date) DO UPDATE SET
+         status='closed', bill_count=EXCLUDED.bill_count, sales_total=EXCLUDED.sales_total,
+         cash_system=EXCLUDED.cash_system, transfer_system=EXCLUDED.transfer_system, qr_system=EXCLUDED.qr_system,
+         credit_system=EXCLUDED.credit_system, split_ok=EXCLUDED.split_ok,
+         cash_actual=EXCLUDED.cash_actual, transfer_actual=EXCLUDED.transfer_actual, qr_actual=EXCLUDED.qr_actual,
+         total_actual=EXCLUDED.total_actual, diff=EXCLUDED.diff, diff_cash=EXCLUDED.diff_cash,
+         diff_transfer=EXCLUDED.diff_transfer, diff_qr=EXCLUDED.diff_qr,
+         broken_eggs=EXCLUDED.broken_eggs, broken_price=EXCLUDED.broken_price, stock_counted=EXCLUDED.stock_counted,
+         note=EXCLUDED.note, closed_by=EXCLUDED.closed_by, closed_at=NOW(),
+         online_system=EXCLUDED.online_system, online_actual=EXCLUDED.online_actual, diff_online=EXCLUDED.diff_online
+       WHERE day_closes.status <> 'closed'
+       RETURNING *`,
+      [bid, date, sys.bill_count, sys.sales_total, sys.cash_system, sys.transfer_system, sys.qr_system, sys.credit_system, sys.split_ok,
+       cash, transfer, qr, totalActual, diff, dCash, dTransfer, dQr,
+       brokenEggs, brokenPrice, sys.stock_counted, note, req.user.id, sys.online_system, online, dOnline]);
+    if (!r.rows.length) return res.status(409).json({ error: 'วันนี้ปิดยอดไปแล้ว แก้ไขไม่ได้ (ให้เจ้าของเปิดแก้ไขก่อน)' });
+    await dcLog(bid, date, 'close', req.user.id, null, {
+      sales_total: sys.sales_total, cash_actual: cash, transfer_actual: transfer, qr_actual: qr, online_actual: online,
+      diff, diff_cash: dCash, diff_transfer: dTransfer, diff_qr: dQr, stock_counted: sys.stock_counted,
     });
-  } catch(e) { console.error(e); res.status(500).json({ error: e.message }); }
+    res.json({ message: 'ปิดยอดเรียบร้อย', close: r.rows[0] });
+  } catch (e) { console.error(e); res.status(500).json({ error: e.message }); }
 });
 
-app.post('/api/daily-close', auth, async (req, res) => {
-  const { branch_id, close_date, cash_system, cash_actual, transfer_system, transfer_actual, other_income, items, note, egg_variance, egg_variance_value } = req.body;
-  const cash_diff = parseFloat(cash_actual||0) - parseFloat(cash_system||0);
-  const transfer_diff = parseFloat(transfer_actual||0) - parseFloat(transfer_system||0);
-  const total_system = parseFloat(cash_system||0) + parseFloat(transfer_system||0) + parseFloat(other_income||0);
-  const total_actual = parseFloat(cash_actual||0) + parseFloat(transfer_actual||0) + parseFloat(other_income||0);
+// เปิดแก้ไข (เฉพาะเจ้าของ/แอดมิน) — ต้องระบุเหตุผล และเก็บตัวเลขเดิมไว้ใน log
+app.post('/api/daily-close/reopen', auth, role(...DC_ADMIN_ROLES), async (req, res) => {
+  const bid = parseInt(req.body.branch_id);
+  const date = req.body.close_date;
+  const reason = String(req.body.reason || '').trim();
+  if (!bid || !DC_DATE_RE.test(date || '')) return res.status(400).json({ error: 'กรุณาระบุสาขาและวันที่' });
+  if (reason.length < 5) return res.status(400).json({ error: 'กรุณาระบุเหตุผลอย่างน้อย 5 ตัวอักษร' });
   try {
-    await pool.query(`INSERT INTO daily_closes
-      (branch_id,close_date,cash_system,cash_actual,cash_diff,transfer_system,transfer_actual,transfer_diff,other_income,total_system,total_actual,total_diff,egg_variance,egg_variance_value,items,note,created_by)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
-      ON CONFLICT (branch_id,close_date) DO UPDATE SET
-        cash_system=$3,cash_actual=$4,cash_diff=$5,transfer_system=$6,transfer_actual=$7,transfer_diff=$8,
-        other_income=$9,total_system=$10,total_actual=$11,total_diff=$12,egg_variance=$13,
-        egg_variance_value=$14,items=$15,note=$16,created_by=$17`,
-      [branch_id, close_date, cash_system||0, cash_actual||0, cash_diff,
-       transfer_system||0, transfer_actual||0, transfer_diff,
-       other_income||0, total_system, total_actual, total_actual-total_system,
-       egg_variance||0, egg_variance_value||0,
-       JSON.stringify(items||[]), note||null, req.user.id]);
-    res.json({ message: 'บันทึกปิดยอดเรียบร้อย' });
-  } catch(e) { res.status(500).json({ error: e.message }); }
+    const cur = await pool.query(`SELECT * FROM day_closes WHERE branch_id=$1 AND close_date=$2 AND status='closed'`, [bid, date]);
+    if (!cur.rows.length) return res.status(404).json({ error: 'ไม่พบยอดที่ปิดไว้ของวันนี้' });
+    const old = cur.rows[0];
+    await pool.query(
+      `UPDATE day_closes SET status='reopened', reopen_count=COALESCE(reopen_count,0)+1,
+              reopened_by=$3, reopened_at=NOW(), reopen_reason=$4
+       WHERE branch_id=$1 AND close_date=$2`, [bid, date, req.user.id, reason]);
+    await dcLog(bid, date, 'reopen', req.user.id, reason, {
+      sales_total: old.sales_total, cash_actual: old.cash_actual, transfer_actual: old.transfer_actual,
+      diff: old.diff, closed_by: old.closed_by,
+    });
+    res.json({ message: 'เปิดแก้ไขแล้ว' });
+  } catch (e) { console.error(e); res.status(500).json({ error: e.message }); }
 });
 
+// ประวัติการปิดยอด — เจ้าของ/แอดมินเห็นทุกสาขา, ผู้จัดการเห็นเฉพาะสาขาตัวเอง
 app.get('/api/daily-close/history', auth, async (req, res) => {
-  const { branch_id } = req.query;
-  let q = `SELECT dc.*,b.code AS branch_code,u.full_name AS created_by_name
-    FROM daily_closes dc JOIN branches b ON dc.branch_id=b.id
-    LEFT JOIN users u ON dc.created_by=u.id WHERE 1=1`;
-  const params = [];
-  if (branch_id) { params.push(branch_id); q += ` AND dc.branch_id=$${params.length}`; }
-  q += ' ORDER BY dc.close_date DESC LIMIT 30';
-  const r = await pool.query(q, params);
-  res.json(r.rows);
+  try {
+    const params = [];
+    let q = `SELECT dc.*, to_char(dc.close_date,'YYYY-MM-DD') AS close_date_str, b.code AS branch_code, b.name AS branch_name, u.full_name AS closed_by_name
+             FROM day_closes dc JOIN branches b ON dc.branch_id=b.id
+             LEFT JOIN users u ON dc.closed_by=u.id WHERE 1=1`;
+    if (DC_ADMIN_ROLES.includes(req.user.role)) {
+      if (req.query.branch_id) { params.push(parseInt(req.query.branch_id)); q += ` AND dc.branch_id=$${params.length}`; }
+    } else {
+      params.push(parseInt(req.user.branch_id) || 0); q += ` AND dc.branch_id=$${params.length}`;
+    }
+    q += ` AND dc.status='closed' ORDER BY dc.close_date DESC, dc.branch_id LIMIT 60`;
+    const r = await pool.query(q, params);
+    res.json(r.rows);
+  } catch (e) { console.error(e); res.status(500).json({ error: e.message }); }
+});
+
+// ใบปิดยอด (สำหรับพิมพ์)
+app.get('/api/daily-close/:id', auth, async (req, res) => {
+  try {
+    const r = await pool.query(
+      `SELECT dc.*, b.code AS branch_code, b.name AS branch_name, to_char(dc.close_date,'YYYY-MM-DD') AS date,
+              dc.cash_actual AS cash_amount, dc.transfer_actual AS transfer_amount, dc.qr_actual AS qr_amount, dc.online_actual AS online_amount
+       FROM day_closes dc JOIN branches b ON dc.branch_id=b.id WHERE dc.id=$1`, [parseInt(req.params.id) || 0]);
+    if (!r.rows.length) return res.status(404).json({ error: 'ไม่พบข้อมูล' });
+    const dc = r.rows[0];
+    if (!dcBranchOk(req.user, dc.branch_id)) return res.status(403).json({ error: 'ไม่มีสิทธิ์ดูสาขานี้' });
+    const salesR = await pool.query(
+      `SELECT p.name AS product_name, p.is_egg, COALESCE(SUM(si.qty_unit),0) AS qty_sold,
+              COALESCE(SUM(si.qty_set*si.price_per_set),0) AS revenue
+       FROM sale_items si JOIN products p ON si.product_id=p.id JOIN sales s ON si.sale_id=s.id
+       WHERE s.sale_date=$1 AND s.branch_id=$2 AND s.status='completed'
+       GROUP BY p.id, p.name, p.is_egg ORDER BY qty_sold DESC`, [dc.date, dc.branch_id]);
+    const stockR = await pool.query(
+      `SELECT s.qty_unit, p.name AS product_name, p.is_egg FROM stock s JOIN products p ON s.product_id=p.id
+       WHERE s.branch_id=$1 AND (p.is_egg=true OR p.track_stock=true) ORDER BY p.code`, [dc.branch_id]);
+    res.json({ ...dc, sales_items: salesR.rows, stock_items: stockR.rows });
+  } catch (e) { console.error(e); res.status(500).json({ error: e.message }); }
 });
 
 // ============================================================
@@ -2346,7 +2507,12 @@ app.get('/api/reports/daily', auth, async (req, res) => {
   res.json({ date: targetDate, branches: r.rows });
 });
 
-app.get('*', (req, res) => res.sendFile(path.join(__dirname, 'index.html')));
+// ตัวดักหน้าเว็บ — ต้องไม่กิน /api และ /uploads (เดิมกิน route GET ที่ประกาศไว้ด้านล่างทั้งหมด
+// เช่น /api/stock-summary, /api/permissions/:role แล้วตอบเป็น HTML แทน JSON)
+app.get('*', (req, res, next) => {
+  if (req.path.startsWith('/api/') || req.path.startsWith('/uploads/')) return next();
+  res.sendFile(path.join(__dirname, 'index.html'));
+});
 
 // ============================================================
 // PERMISSIONS API
@@ -2385,14 +2551,6 @@ app.get('/api/products/export-prices', auth, async (req, res) => {
 // ============================================================
 // DAILY CLOSE API
 // ============================================================
-app.get('/api/daily-close', auth, async (req, res) => {
-  const { date, branch_id } = req.query;
-  if (!date || !branch_id) return res.status(400).json({ error: 'กรุณาระบุ date และ branch_id' });
-  const r = await pool.query('SELECT dc.*,b.code AS branch_code,b.name AS branch_name FROM daily_closes dc JOIN branches b ON dc.branch_id=b.id WHERE dc.date=$1 AND dc.branch_id=$2',
-    [date, branch_id]);
-  if (!r.rows.length) return res.status(404).json({ error: 'ยังไม่มีข้อมูล' });
-  res.json(r.rows[0]);
-});
 
 
 
@@ -2785,15 +2943,6 @@ app.post('/api/stock/receipts', auth, async (req, res) => {
 
 
 
-app.get('/api/daily-close/:id', auth, async (req, res) => {
-  const r = await pool.query('SELECT dc.*,b.code AS branch_code,b.name AS branch_name FROM daily_closes dc JOIN branches b ON dc.branch_id=b.id WHERE dc.id=$1', [req.params.id]);
-  if (!r.rows.length) return res.status(404).json({ error: 'ไม่พบข้อมูล' });
-  const dc = r.rows[0];
-  // ดึง snapshot หรือ realtime
-  const salesR = await pool.query(`SELECT p.name AS product_name,p.is_egg,COALESCE(SUM(si.qty_unit),0) AS qty_sold,COALESCE(SUM(si.qty_set*si.price_per_set),0) AS revenue FROM sale_items si JOIN products p ON si.product_id=p.id JOIN sales s ON si.sale_id=s.id WHERE s.sale_date=$1 AND s.branch_id=$2 AND s.status='completed' GROUP BY p.id,p.name,p.is_egg ORDER BY qty_sold DESC`, [dc.date, dc.branch_id]);
-  const stockR = await pool.query(`SELECT s.qty_unit,p.name AS product_name,p.is_egg FROM stock s JOIN products p ON s.product_id=p.id WHERE s.branch_id=$1 AND (p.is_egg=true OR p.track_stock=true) ORDER BY p.code`, [dc.branch_id]);
-  res.json({ ...dc, sales_items: salesR.rows, stock_items: stockR.rows });
-});
 
 
 
@@ -3187,6 +3336,7 @@ app.get('/api/stock-counts/summary', auth, async (req, res) => {
       FROM products p
       LEFT JOIN stock_counts sc ON sc.product_id=p.id AND sc.branch_id=$1 AND sc.count_date=$2
       WHERE p.active=true
+      GROUP BY p.id, p.name, p.code
       ORDER BY p.code`, [branch_id, date]);
 
     const rows = r.rows.map(row => {
@@ -3895,17 +4045,4 @@ app.put('/api/stock/receipts/:id/cancel', auth, role('owner','admin'), async (re
     try { await client.query('ROLLBACK'); } catch(_) {}
     res.status(500).json({ error: e.message });
   } finally { client.release(); }
-});
-
-
-initSchema().then(() => {
-  const server = app.listen(PORT, () => console.log(`🥚 Egg Station running on port ${PORT}`));
-  server.on('error', (err) => {
-    if (err.code === 'EADDRINUSE') {
-      console.error(`Port ${PORT} already in use, retrying in 1s...`);
-      setTimeout(() => server.listen(PORT), 1000);
-    } else {
-      throw err;
-    }
-  });
 });
