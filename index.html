@@ -775,8 +775,8 @@ const NAV=[
   {id:'sales',l:'ประวัติการขาย',i:'📑',r:['owner','admin','manager']},
   {id:'daily-close',l:'ปิดยอดประจำวัน',i:'📋',r:['owner','admin','manager']},
   {sec:'เอกสาร'},
-  {id:'quotations',l:'ใบเสนอราคา',i:'📝',r:['owner','admin','manager']},
-  {id:'invoices',l:'ใบแจ้งหนี้',i:'📄',r:['owner','admin','manager']},
+  {id:'quotations',l:'ใบเสนอราคา',i:'📝',r:['owner','admin','accountant']},
+  {id:'invoices',l:'ใบแจ้งหนี้',i:'📄',r:['owner','admin','accountant']},
   {id:'credits',l:'ลูกค้าเชื่อ',i:'💳',r:['owner','admin','manager']},
   {id:'receipts',l:'ใบรับสินค้า',i:'📦',r:['owner','admin','manager','stock']},
   {sec:'สต๊อก'},
@@ -798,27 +798,48 @@ const NAV=[
   {sec:'HR'},
   {id:'employees',l:'พนักงาน',i:'👔',r:['owner','admin']},
   {sec:'การเงิน'},
-  {id:'expenses',l:'ค่าใช้จ่าย',i:'💰',r:['owner','admin','manager']},
+  {id:'expenses',l:'ค่าใช้จ่าย',i:'💰',r:['owner','admin','accountant']},
   {id:'promotions',l:'โปรโมชั่น',i:'🎁',r:['owner','admin','manager']},
-  {id:'debt-notes',l:'ใบลดหนี้/เพิ่มหนี้',i:'📋',r:['owner','admin','manager']},
-  {id:'expense-docs',l:'ค่าใช้จ่าย (เอกสาร)',i:'🧾',r:['owner','admin','manager']},
+  {id:'debt-notes',l:'ใบลดหนี้/เพิ่มหนี้',i:'📋',r:['owner','admin','accountant']},
+  {id:'expense-docs',l:'ค่าใช้จ่าย (เอกสาร)',i:'🧾',r:['owner','admin','accountant']},
   {id:'payroll',l:'เงินเดือน/Payroll',i:'💵',r:['owner','admin']},
 ];
+
+// ---- แยกหน้าร้าน / หลังบ้าน (ใช้ฐานข้อมูลและล็อกอินเดียวกัน) ----
+// หน้าร้าน = เปิดที่ "/"   หลังบ้าน = เปิดที่ "/backoffice"
+const BACK_IDS=['quotations','invoices','debt-notes','expenses','expense-docs','payroll'];
+const BACK_ROLES=['owner','admin','accountant'];
+const IS_BACK=location.pathname.replace(/\/+$/,'').toLowerCase()==='/backoffice';
 
 function buildNav(){
   const nl=document.getElementById('navLinks');
   nl.innerHTML='';
-  NAV.forEach(item=>{
+  document.title=IS_BACK?'Egg Station · หลังบ้าน':'Egg Station v2.1';
+  const addLink=(icon,label,onclick,id)=>{
+    const a=document.createElement('div');
+    a.className='nav-link'; if(id) a.id='nav-'+id;
+    a.innerHTML='<span style="width:18px;text-align:center">'+icon+'</span><span>'+label+'</span>';
+    a.onclick=onclick; nl.appendChild(a);
+  };
+  const addSec=(t)=>{const s=document.createElement('div');s.className='nav-section';s.textContent=t;nl.appendChild(s);};
+  if(IS_BACK){
+    addSec('🏢 หลังบ้าน (บัญชี)');
+    addLink('←','กลับหน้าร้าน',()=>{location.href='/';});
+  }
+  // เลือกเฉพาะเมนูของโหมดนี้ แล้วตัดหัวข้อที่ไม่มีเมนูออก
+  const visible=NAV.filter(item=>item.sec||((!item.r||item.r.includes(CU.role))&&(IS_BACK?BACK_IDS.includes(item.id):!BACK_IDS.includes(item.id))));
+  visible.forEach((item,idx)=>{
     if(item.sec){
-      const s=document.createElement('div');s.className='nav-section';s.textContent=item.sec;nl.appendChild(s);
-    } else if(!item.r||item.r.includes(CU.role)){
-      const a=document.createElement('div');
-      a.className='nav-link';a.id='nav-'+item.id;
-      a.innerHTML='<span style="width:18px;text-align:center">'+item.i+'</span><span>'+item.l+'</span>';
-      a.onclick=()=>showPage(item.id);
-      nl.appendChild(a);
+      const next=visible[idx+1];
+      if(next&&!next.sec) addSec(item.sec);
+    } else {
+      addLink(item.i,item.l,()=>showPage(item.id),item.id);
     }
   });
+  if(!IS_BACK&&BACK_ROLES.includes(CU.role)){
+    addSec('หลังบ้าน');
+    addLink('🏢','หลังบ้าน (บัญชี)',()=>{location.href='/backoffice';});
+  }
 }
 
 var PAGE_LOADERS={
@@ -920,7 +941,10 @@ async function initApp(){
   try{roles=await api.get('/roles');}catch(e){}
   try{mSet.eggs_required=(await api.get('/member-settings')).eggs_required||100;mSet.discount_amount=(await api.get('/member-settings')).discount_amount||5;}catch(e){}
   // company settings loaded on demand
-  const def={owner:'dashboard',admin:'dashboard',manager:'dashboard',cashier:'pos',stock:'stock',viewer:'reports'}[CU.role]||'dashboard';
+  if(IS_BACK&&!BACK_ROLES.includes(CU.role)){ location.replace('/'); return; }   // ไม่มีสิทธิ์เข้าหลังบ้าน → กลับหน้าร้าน
+  const def=IS_BACK
+    ?(NAV.find(i=>BACK_IDS.includes(i.id)&&(!i.r||i.r.includes(CU.role)))||{id:'invoices'}).id
+    :({owner:'dashboard',admin:'dashboard',manager:'dashboard',cashier:'pos',stock:'stock',viewer:'reports'}[CU.role]||'dashboard');
   showPage(def);
 }
 
@@ -1663,7 +1687,7 @@ async function switchBranch(bid,bcode,bname){
     CU={...CU,branch_id:res.branch_id,branch_code:res.branch_code,branch_name:res.branch_name};
     localStorage.setItem('es_user',JSON.stringify(CU));
     document.getElementById('navBranch').textContent=bname;
-    CM();showPage('dashboard');toast('เปลี่ยนสาขา: '+bname);
+    CM();showPage(IS_BACK?'invoices':'dashboard');toast('เปลี่ยนสาขา: '+bname);
   }catch(e){toast(e.message,'error');}
 }
 
