@@ -3671,6 +3671,7 @@ var PERM_LIST = [
   {key:'sales.view', label:'ดูประวัติการขาย', group:'การขาย'},
   {key:'daily_close.view', label:'ดูปิดยอดประจำวัน', group:'การขาย'},
   {key:'daily_close.edit', label:'แก้ไขปิดยอดประจำวัน', group:'การขาย'},
+  {key:'docs.own_only', label:'🔒 เห็นเฉพาะเอกสารที่ตัวเองสร้าง', group:'เอกสาร'},
   {key:'invoice.view', label:'ดูใบแจ้งหนี้', group:'เอกสาร'},
   {key:'invoice.create', label:'สร้างใบแจ้งหนี้', group:'เอกสาร'},
   {key:'invoice.pay', label:'รับชำระใบแจ้งหนี้', group:'เอกสาร'},
@@ -5948,12 +5949,13 @@ async function _showInvModalBase() {
       <table style="width:100%;border-collapse:collapse">
         <thead><tr style="background:var(--surface2)">
           <th style="padding:6px 8px;text-align:left;font-size:11px">สินค้า</th>
-          <th style="padding:6px 8px;width:70px;font-size:11px">จำนวน</th>
-          <th style="padding:6px 8px;width:90px;font-size:11px">ราคา</th>
+          <th style="padding:6px 8px;width:80px;font-size:11px">จำนวน</th>
+          <th style="padding:6px 8px;width:130px;font-size:11px">หน่วย</th>
+          <th style="padding:6px 8px;width:110px;font-size:11px">ราคาต่อหน่วย</th>
           <th style="padding:6px 8px;width:90px;font-size:11px">รวม</th>
           <th style="width:36px"></th>
         </tr></thead>
-        <tbody id="invItemRows"><tr><td colspan="5" style="text-align:center;color:var(--text-muted);padding:12px">กด + เพิ่มรายการ</td></tr></tbody>
+        <tbody id="invItemRows"><tr><td colspan="6" style="text-align:center;color:var(--text-muted);padding:12px">กด + เพิ่มรายการ</td></tr></tbody>
       </table>
     </div>
 
@@ -5982,10 +5984,11 @@ function addInvItem() {
   renderInvItems();
 }
 
+const INV_UNITS=['ฟอง','แผง (30 ฟอง)','ลัง (300 ฟอง)'];
 function renderInvItems() {
   const tbody = document.getElementById('invItemRows');
   if (!_invItems.length) {
-    tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;color:var(--text-muted);padding:12px">กด + เพิ่มรายการ</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;color:var(--text-muted);padding:12px">กด + เพิ่มรายการ</td></tr>';
     updateInvTotal();
     return;
   }
@@ -5998,6 +6001,7 @@ function renderInvItems() {
         </select>
       </td>
       <td style="padding:4px 6px"><input type="number" class="ctrl" style="font-size:12px;padding:4px 6px" value="${it.qty}" min="0" oninput="setInvItem(${i},'qty',parseFloat(this.value)||0)"></td>
+      <td style="padding:4px 6px"><select class="ctrl" style="font-size:12px;padding:4px 6px" onchange="setInvItem(${i},'unit',this.value)">${INV_UNITS.map(u=>`<option value="${u}" ${(it.unit||INV_UNITS[0])===u?'selected':''}>${u}</option>`).join('')}</select></td>
       <td style="padding:4px 6px"><input type="number" class="ctrl" style="font-size:12px;padding:4px 6px" value="${it.unit_price}" min="0" step="0.01" oninput="setInvItem(${i},'unit_price',parseFloat(this.value)||0)"></td>
       <td style="padding:4px 6px;text-align:right;font-weight:600">${fmt.b(it.qty*it.unit_price)}</td>
       <td style="padding:4px 6px;text-align:center"><button onclick="removeInvItem(${i})" style="border:none;background:none;color:var(--error);cursor:pointer">✕</button></td>
@@ -6030,7 +6034,7 @@ async function saveInvoice() {
     branch_id: parseInt(document.getElementById('invBranch').value),
     contact_id: document.getElementById('invContact').value || null,
     due_date: document.getElementById('invDue').value || null,
-    items: items.map(it=>({product_id:it.product_id, qty:it.qty, unit_price:it.unit_price, name:it.name})),
+    items: items.map(it=>({product_id:it.product_id, qty:it.qty, unit:it.unit||INV_UNITS[0], unit_price:it.unit_price, name:it.name})),
     discount: parseFloat(document.getElementById('invDiscount').value)||0,
     note: document.getElementById('invNote').value||''
   };
@@ -6060,7 +6064,7 @@ async function printInvoice(id) {
       contact: { business_name: inv.business_name, contact_name: inv.contact_name, address: inv.contact_address, tax_id: inv.contact_tax_id },
       items: items.length ? items.map(it=>({
         name: it.product_name||it.description||'สินค้า',
-        qty: it.qty, unit: 'ฟอง', price: it.unit_price, amount: it.qty*it.unit_price
+        qty: it.qty, unit: it.unit||'ฟอง', price: it.unit_price, amount: it.qty*it.unit_price
       })) : [{ name:'สินค้า/บริการ', qty:1, unit:'', price: inv.total, amount: inv.total }],
       subtotal: inv.total + (inv.discount||0) - (inv.vat||0),
       discount: inv.discount||0,
