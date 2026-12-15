@@ -124,6 +124,7 @@ tr:hover td{background:#fafafa}
     </div>
   </div>
   <div class="main-content" id="mainContent">
+    <div id="branchBar" style="display:none;align-items:center;justify-content:space-between;gap:10px;padding:7px 18px;color:#fff;font-weight:600;font-size:14px;flex-shrink:0"></div>
 
     <!-- DASHBOARD -->
     <div class="page" id="page-dashboard">
@@ -375,7 +376,7 @@ tr:hover td{background:#fafafa}
     <!-- RECEIPTS -->
     <div class="page" id="page-receipts">
       <div class="ph">
-        <div><div class="pt">📦 ใบรับสินค้า</div><div style="font-size:12px;color:var(--text-muted)">Pre = พนักงานกรอกจำนวน → เจ้าของกด "ใส่ราคา" → ตัดสต๊อก</div></div>
+        <div><div class="pt">📦 ใบรับสินค้าชั่วคราว</div><div style="font-size:12px;color:var(--text-muted)">ผู้จัดการกรอกจำนวนไข่ที่รับเข้า (ไม่ต้องใส่ราคา) → เจ้าของใส่ราคาและเปิดใบรับสินค้าที่ระบบบัญชี</div></div>
         <button class="btn btn-primary" onclick="showRecvModal()">+ สร้างใบรับสินค้า</button>
       </div>
       <div class="pb"><div class="card"><table><thead><tr><th>เลขที่</th><th>วันที่</th><th>สาขา</th><th>ผู้จำหน่าย</th><th>สถานะ</th><th>มูลค่า</th><th>รูป</th><th></th></tr></thead><tbody id="recvT"></tbody></table></div></div>
@@ -586,10 +587,24 @@ tr:hover td{background:#fafafa}
       <div class="pb"><div class="card"><table><thead><tr><th>ชื่อ</th><th>สาขา</th><th>ประเภท</th><th>สินค้า</th><th>เงื่อนไข</th><th>เริ่ม</th><th>สิ้นสุด</th><th>สถานะ</th><th></th></tr></thead><tbody id="promoT"></tbody></table></div></div>
     </div>
 
+    <div class="page" id="page-goods-receipts">
+      <div class="ph"><div><div class="pt">📦 ใบรับสินค้า (ใส่ราคา)</div><div style="font-size:12px;color:var(--text-muted)">ผู้จัดการกรอกใบรับสินค้าชั่วคราวมา → เจ้าของใส่ราคาและเปิดใบรับสินค้า</div></div>
+        <div style="display:flex;gap:7px"><select class="ctrl" id="grBranch" onchange="renderGoodsReceipts()" style="width:160px"></select>
+        <select class="ctrl" id="grStatus" onchange="renderGoodsReceipts()" style="width:190px"><option value="">ทุกสถานะ</option><option value="pre" selected>⏳ รอเปิดใบรับสินค้า</option><option value="approved">✅ เปิดใบรับสินค้าแล้ว</option><option value="cancelled">❌ ยกเลิก</option></select></div></div>
+      <div class="pb"><div class="card"><table><thead><tr><th>เลขที่</th><th>วันที่</th><th>สาขา/คลัง</th><th>ผู้จำหน่าย</th><th>ผู้กรอก</th><th>สถานะ</th><th class="c-right">มูลค่า</th><th></th></tr></thead><tbody id="grT"></tbody></table></div></div>
+    </div>
+    <div class="page" id="page-receipt-vouchers">
+      <div class="ph"><div class="pt">🧾 ใบเสร็จรับเงิน</div><div style="display:flex;gap:7px"><select class="ctrl" id="rcBranch" onchange="renderVouchers()" style="width:160px"></select><button class="btn btn-primary" onclick="showPayInvoiceModal()">+ รับชำระเงิน</button></div></div>
+      <div class="pb"><div class="card"><table><thead><tr><th>เลขที่</th><th>วันที่</th><th>ลูกค้า</th><th>อ้างอิง</th><th>สาขา</th><th>วิธีรับเงิน</th><th class="c-right">จำนวน</th><th>สถานะ</th><th></th></tr></thead><tbody id="rcT"></tbody></table></div></div>
+    </div>
+    <div class="page" id="page-cash-sales">
+      <div class="ph"><div class="pt">💵 ขายเงินสด</div><div style="display:flex;gap:7px"><select class="ctrl" id="csBranch" onchange="renderCashSales()" style="width:160px"></select><button class="btn btn-primary" onclick="showCashSaleModal()">+ ขายเงินสด</button></div></div>
+      <div class="pb"><div class="card"><table><thead><tr><th>เลขที่</th><th>วันที่</th><th>ลูกค้า</th><th>สาขา</th><th class="c-right">ยอด</th><th></th></tr></thead><tbody id="csT"></tbody></table></div></div>
+    </div>
     <!-- DEBT NOTES -->
     <div class="page" id="page-debt-notes">
       <div class="ph"><div class="pt">📋 ใบลดหนี้/ใบเพิ่มหนี้</div><button class="btn btn-primary" onclick="showDebtNoteModal()">+ สร้างเอกสาร</button></div>
-      <div class="pb"><div class="card"><table><thead><tr><th>เลขที่</th><th>ประเภท</th><th>วันที่</th><th>ลูกค้า</th><th>อ้างอิงใบแจ้งหนี้</th><th>จำนวน</th><th>เหตุผล</th></tr></thead><tbody id="debtT"></tbody></table></div></div>
+      <div class="pb"><div class="card"><table><thead><tr><th>เลขที่</th><th>ประเภท</th><th>วันที่</th><th>ลูกค้า</th><th>อ้างอิงใบแจ้งหนี้</th><th>จำนวน</th><th>เหตุผล</th><th></th></tr></thead><tbody id="debtT"></tbody></table></div></div>
     </div>
 
     <!-- EXPENSE DOCS -->
@@ -782,7 +797,10 @@ const NAV=[
   {id:'quotations',l:'ใบเสนอราคา',i:'📝',r:['owner','admin','accountant']},
   {id:'invoices',l:'ใบแจ้งหนี้',i:'📄',r:['owner','admin','accountant']},
   {id:'credits',l:'ลูกค้าเชื่อ',i:'💳',r:['owner','admin','manager']},
-  {id:'receipts',l:'ใบรับสินค้า',i:'📦',r:['owner','admin','manager','stock']},
+  {id:'receipts',l:'ใบรับสินค้าชั่วคราว',i:'📦',r:['owner','admin','manager','stock']},
+  {id:'goods-receipts',l:'ใบรับสินค้า (ใส่ราคา)',i:'📦',r:['owner','admin']},
+  {id:'receipt-vouchers',l:'ใบเสร็จรับเงิน',i:'🧾',r:['owner','admin','accountant']},
+  {id:'cash-sales',l:'ขายเงินสด',i:'💵',r:['owner','admin','accountant']},
   {sec:'สต๊อก'},
   {id:'stock',l:'สต๊อกสินค้า',i:'🥚',r:['owner','admin','manager','stock']},
   {id:'stock-summary',l:'สรุปสต๊อก',i:'📊',r:['owner','admin','manager','accountant']},
@@ -811,7 +829,7 @@ const NAV=[
 
 // ---- แยกหน้าร้าน / หลังบ้าน (ใช้ฐานข้อมูลและล็อกอินเดียวกัน) ----
 // หน้าร้าน = เปิดที่ "/"   หลังบ้าน = เปิดที่ "/backoffice"
-const BACK_IDS=['quotations','invoices','debt-notes','expenses','expense-docs','payroll'];
+const BACK_IDS=['quotations','invoices','debt-notes','expenses','expense-docs','payroll','goods-receipts','receipt-vouchers','cash-sales'];
 const BACK_ROLES=['owner','admin','accountant'];
 const IS_BACK=location.pathname.replace(/\/+$/,'').toLowerCase()==='/backoffice';
 
@@ -848,7 +866,7 @@ function buildNav(){
 
 var PAGE_LOADERS={
   dashboard:loadDash,
-  pos:()=>{ if(needBranchSelect()) showBranchSelectModal(()=>{loadShiftSt();loadPosProds();loadPosMem();}); else {loadShiftSt();loadPosProds();loadPosMem();} },
+  pos:()=>{ if(!CU.branch_id&&(branches||[]).length>1){showBranchPickerScreen();return;} loadShiftSt();loadPosProds();loadPosMem(); },
   shifts:loadShifts,
   sales:()=>{const t=new Date().toISOString().slice(0,10);document.getElementById('sFrom').value=t;document.getElementById('sTo').value=t;loadSales();},
   'daily-close':initDailyClose,
@@ -941,10 +959,12 @@ async function initApp(){
     }
   }
   buildNav();
+  updateBranchBar();
   const _cb=document.getElementById('btnChangeBranch'), _cs=document.getElementById('btnChangeSystem');
   if(_cs) _cs.style.display=BACK_ROLES.includes(CU.role)?'block':'none';
   try{branches=await api.get('/branches');populateBranchSelects();}catch(e){}
   if(_cb) _cb.style.display=(!IS_BACK&&(branches||[]).length>1)?'block':'none';
+  updateBranchBar();
   try{branches=await api.get('/branches');populateBranchSelects();}catch(e){}
   try{roles=await api.get('/roles');}catch(e){}
   try{mSet.eggs_required=(await api.get('/member-settings')).eggs_required||100;mSet.discount_amount=(await api.get('/member-settings')).discount_amount||5;}catch(e){}
@@ -1082,7 +1102,7 @@ async function showRecvModal(isOwner=false) {
       </div>
       <div style="display:grid;gap:10px">
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
-          <div><label class="lbl">สาขา *</label>
+          <div><label class="lbl">รับเข้าสาขา / คลังสินค้า *</label>
             <select class="ctrl" id="recvBr" style="margin-top:4px">
               ${brs.map(b=>`<option value="${b.id}" ${b.id===CU.branch_id?'selected':''}>${b.name}</option>`).join('')}
             </select>
@@ -1163,8 +1183,8 @@ async function loadRecv(){
       const statusBadge = isCancelled
         ? '<span class="badge" style="background:#fee2e2;color:#dc2626">❌ ยกเลิก</span>'
         : r.status==='pre'
-          ? '<span class="badge bw">⏳ รอใส่ราคา</span>'
-          : '<span class="badge bs">✅ อนุมัติ</span>';
+          ? '<span class="badge bw">⏳ รอเปิดใบรับสินค้า</span>'
+          : '<span class="badge bs">✅ เปิดใบรับสินค้าแล้ว</span>';
       return `<tr style="${rowStyle}">
         <td style="font-family:'IBM Plex Mono',monospace;font-size:11px;${textStyle}">${r.doc_no||'PRE-'+r.id}</td>
         <td style="${textStyle}">${fmt.d(r.receipt_date)}</td>
@@ -1175,7 +1195,6 @@ async function loadRecv(){
         <td>${r.photo_url?`<a href="${r.photo_url}" target="_blank" class="btn btn-info btn-sm">ดูรูป</a>`:'-'}</td>
         <td style="display:flex;gap:4px;flex-wrap:wrap">
           <button class="btn btn-secondary btn-sm" onclick="showRecvDetail(${r.id})">ดู</button>
-          ${r.status==='pre'&&isO?`<button class="btn btn-primary btn-sm" onclick="showApprove(${r.id})">💰 ใส่ราคา</button>`:''}
           ${!isCancelled&&isO?`<button class="btn btn-secondary btn-sm" style="color:var(--error);border-color:var(--error)" onclick="cancelReceipt(${r.id})">✕ ยกเลิก</button>`:''}
         </td>
       </tr>`;
@@ -1696,7 +1715,7 @@ async function switchBranch(bid,bcode,bname){
     localStorage.setItem('es_token',res.token);
     CU={...CU,branch_id:res.branch_id,branch_code:res.branch_code,branch_name:res.branch_name};
     localStorage.setItem('es_user',JSON.stringify(CU));
-    document.getElementById('navBranch').textContent=bname;
+    document.getElementById('navBranch').textContent=bname;updateBranchBar();
     CM();showPage(IS_BACK?'invoices':'dashboard');toast('เปลี่ยนสาขา: '+bname);
   }catch(e){toast(e.message,'error');}
 }
@@ -3076,6 +3095,241 @@ async function showUserModal(u={}) {
 }
 
 
+
+// ============================================================
+// แถบสีสาขา (POS) + ระบบบัญชี: ใบเสร็จรับเงิน / ขายเงินสด / ใบลดหนี้ / ใบรับสินค้า(ใส่ราคา)
+// ============================================================
+const BRANCH_COLORS=['#2563eb','#16a34a','#dc2626','#9333ea','#ea580c','#0891b2','#be185d','#4d7c0f'];
+function branchColor(bid){
+  const ids=(branches||[]).map(b=>b.id).sort((a,b)=>a-b);
+  const i=ids.indexOf(parseInt(bid));
+  return BRANCH_COLORS[(i<0?parseInt(bid)||0:i)%BRANCH_COLORS.length];
+}
+function updateBranchBar(){
+  const bar=document.getElementById('branchBar'); if(!bar||!CU) return;
+  if(IS_BACK){
+    bar.style.background='#374151';
+    bar.innerHTML='<div>🏢 ระบบบัญชี · รวมทุกสาขา</div><div style="font-size:12px;opacity:.85">เลือกกรองสาขาได้ในแต่ละหน้า</div>';
+    bar.style.display='flex'; return;
+  }
+  const multi=(branches||[]).length>1;
+  if(CU.branch_id){
+    bar.style.background=branchColor(CU.branch_id);
+    bar.innerHTML='<div>🏪 สาขา '+(CU.branch_name||CU.branch_code||'')+'</div>'+(multi?'<button onclick="showBranchPickerScreen()" style="background:rgba(255,255,255,.2);border:1px solid rgba(255,255,255,.6);color:#fff;border-radius:6px;padding:3px 10px;font-size:12px;cursor:pointer;font-family:inherit">เปลี่ยนสาขา</button>':'');
+  } else {
+    bar.style.background='#dc2626';
+    bar.innerHTML='<div>⚠️ ยังไม่ได้เลือกสาขา</div><button onclick="showBranchPickerScreen()" style="background:#fff;border:none;color:#dc2626;border-radius:6px;padding:3px 10px;font-size:12px;font-weight:700;cursor:pointer;font-family:inherit">เลือกสาขา</button>';
+  }
+  bar.style.display='flex';
+}
+function boBranchOpts(){return '<option value="">ทุกสาขา</option>'+(branches||[]).map(b=>`<option value="${b.id}">${b.name||b.code}</option>`).join('');}
+const BO={};  // cache ของแต่ละหน้า
+const METHOD_TH={cash:'เงินสด',transfer:'โอน',qr:'QR',online:'เป๋าตัง/ออนไลน์'};
+const methodOptions=()=>Object.entries(METHOD_TH).map(([k,v])=>`<option value="${k}">${v}</option>`).join('');
+const todayStr=()=>new Date(Date.now()+7*3600*1000).toISOString().slice(0,10);
+const esc=s=>String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+// ---------- ใบรับสินค้า (ฝั่งบัญชี: ใส่ราคา) ----------
+async function loadGoodsReceipts(){
+  const el=document.getElementById('grT'); if(!el) return;
+  try{
+    const [data]=await Promise.all([api.get('/stock/receipts').then(safeArray),(branches&&branches.length)?0:api.get('/branches').then(b=>{branches=safeArray(b);})]);
+    BO.gr=data;
+    const sb=document.getElementById('grBranch'); if(sb&&!sb.dataset.f){sb.innerHTML=boBranchOpts();sb.dataset.f=1;}
+    renderGoodsReceipts();
+  }catch(e){toast(e.message,'error');}
+}
+function renderGoodsReceipts(){
+  const el=document.getElementById('grT'); if(!el) return;
+  const bf=document.getElementById('grBranch').value, sf=document.getElementById('grStatus').value;
+  const rows=(BO.gr||[]).filter(r=>(!bf||String(r.branch_id)===bf)&&(!sf||r.status===sf));
+  const badge=r=>r.status==='cancelled'?'<span class="badge" style="background:#fee2e2;color:#dc2626">❌ ยกเลิก</span>':r.status==='pre'?'<span class="badge bw">⏳ รอเปิดใบรับสินค้า</span>':'<span class="badge bs">✅ เปิดใบรับสินค้าแล้ว</span>';
+  el.innerHTML=rows.length?rows.map(r=>`<tr>
+    <td style="font-family:'IBM Plex Mono',monospace;font-size:11px">${esc(r.doc_no||'PRE-'+r.id)}</td>
+    <td>${fmt.d(r.receipt_date||r.created_at)}</td><td>${esc(r.branch_code||'-')}</td><td>${esc(r.supplier_name||'-')}</td><td>${esc(r.created_by_name||'-')}</td>
+    <td>${badge(r)}</td><td class="c-right">${r.total_cost?fmt.b(r.total_cost):'-'}</td>
+    <td style="white-space:nowrap"><button class="btn btn-secondary btn-sm" onclick="showRecvDetail(${r.id})">ดู</button>
+    ${r.status==='pre'?` <button class="btn btn-primary btn-sm" onclick="showApprove(${r.id})">💰 ใส่ราคา / เปิดใบรับสินค้า</button>`:''}
+    ${r.status!=='cancelled'?` <button class="btn btn-secondary btn-sm" style="color:var(--error);border-color:var(--error)" onclick="cancelReceipt(${r.id})">✕</button>`:''}</td></tr>`).join(''):'<tr><td colspan="8" style="text-align:center;color:var(--text-muted)">ไม่มีรายการ</td></tr>';
+}
+
+// ---------- ใบเสร็จรับเงิน ----------
+async function loadVouchers(){
+  const el=document.getElementById('rcT'); if(!el) return;
+  try{
+    if(!branches||!branches.length) branches=safeArray(await api.get('/branches'));
+    BO.rc=safeArray(await api.get('/payment-receipts'));
+    const sb=document.getElementById('rcBranch'); if(sb&&!sb.dataset.f){sb.innerHTML=boBranchOpts();sb.dataset.f=1;}
+    renderVouchers();
+  }catch(e){toast(e.message,'error');}
+}
+function renderVouchers(){
+  const bf=document.getElementById('rcBranch').value;
+  const rows=(BO.rc||[]).filter(r=>!bf||String(r.branch_id)===bf);
+  const isO=['owner','admin'].includes(CU.role);
+  document.getElementById('rcT').innerHTML=rows.length?rows.map(r=>{const x=r.status==='cancelled';const st=x?'text-decoration:line-through;color:var(--text-muted)':'';return `<tr style="${x?'opacity:.55':''}">
+    <td style="font-family:'IBM Plex Mono',monospace;font-size:11px;${st}">${esc(r.doc_no)}</td><td style="${st}">${fmt.d(r.receipt_date)}</td>
+    <td>${esc(r.business_name||r.contact_name||'ลูกค้าทั่วไป')}</td><td>${esc(r.invoice_no||'-')}</td><td>${esc(r.branch_code||'-')}</td>
+    <td>${METHOD_TH[r.method]||esc(r.method||'-')}</td><td class="c-right" style="${st}">${fmt.b(r.amount)}</td>
+    <td>${x?'<span class="badge be">ยกเลิก</span>':'<span class="badge bs">ใช้งาน</span>'}</td>
+    <td style="white-space:nowrap"><button class="btn btn-secondary btn-sm" onclick="printVoucher(${r.id})">🖨️</button>${isO&&!x?` <button class="btn btn-secondary btn-sm" style="color:var(--error);border-color:var(--error)" onclick="cancelVoucher(${r.id})">✕ ยกเลิก</button>`:''}</td></tr>`;}).join(''):'<tr><td colspan="9" style="text-align:center;color:var(--text-muted)">ยังไม่มีใบเสร็จรับเงิน</td></tr>';
+}
+async function printVoucher(id){
+  const r=(BO.rc||[]).find(x=>x.id===id); if(!r) return;
+  await printDocument({docType:'receipt',docTitle:'ใบเสร็จรับเงิน / Receipt',docNo:r.doc_no,docDate:r.receipt_date,branchName:r.branch_code,
+    contact:{business_name:r.business_name,contact_name:r.contact_name,address:r.contact_address,tax_id:r.contact_tax_id},
+    items:[{name:r.doc_type==='cash'?'ขายเงินสด '+(r.invoice_no||''):'ชำระค่าสินค้าตามใบแจ้งหนี้ '+(r.invoice_no||''),detail:'ชำระโดย '+(METHOD_TH[r.method]||r.method||'-'),qty:1,unit:'',price:r.amount,amount:r.amount}],
+    subtotal:r.amount,discount:0,total:r.amount,note:r.note||'',statusStamp:r.status==='cancelled'?'ยกเลิก':'ชำระแล้ว',statusColor:r.status==='cancelled'?'#dc2626':'#16a34a',signLabels:['ผู้รับเงิน','ผู้ชำระเงิน']});
+}
+async function cancelVoucher(id){
+  if(!confirm('ยกเลิกใบเสร็จนี้?\nยอดที่รับชำระจะถูกคืนกลับไปเป็นยอดค้างของใบแจ้งหนี้')) return;
+  try{await api.post('/payment-receipts/'+id+'/cancel',{});toast('ยกเลิกใบเสร็จเรียบร้อย','success');loadVouchers();}catch(e){toast(e.message,'error');}
+}
+async function showPayInvoiceModal(invId){
+  try{
+    const list=safeArray(await api.get('/invoices')).filter(i=>i.doc_type!=='cash'&&['unpaid','partial','overdue'].includes(i.status));
+    window._payInvs=list;
+    document.getElementById('MC').innerHTML=`<div class="modal-overlay" onclick="if(event.target===this)CM()"><div class="modal" style="max-width:520px">
+    <div class="mh"><div class="mt">🧾 รับชำระเงิน / ออกใบเสร็จ</div><button class="mc" onclick="CM()">✕</button></div>
+    <div style="display:grid;gap:10px">
+      <div><label class="lbl">ใบแจ้งหนี้</label><select class="ctrl" id="payInv" onchange="payInvChanged()" style="margin-top:4px"><option value="">— เลือกใบแจ้งหนี้ที่ค้างชำระ —</option>
+        ${list.map(i=>`<option value="${i.id}" ${i.id===invId?'selected':''}>${esc(i.invoice_no)} · ${esc(i.business_name||i.contact_name||'ลูกค้าทั่วไป')} · ค้าง ${fmt.b(i.total-i.paid_amount)}</option>`).join('')}</select></div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+        <div><label class="lbl">จำนวนเงินที่รับ (บาท)</label><input type="number" class="ctrl" id="payAmt" min="0" step="0.01" style="margin-top:4px"></div>
+        <div><label class="lbl">วิธีรับเงิน</label><select class="ctrl" id="payMethod" style="margin-top:4px">${methodOptions()}</select></div></div>
+      <div><label class="lbl">หมายเหตุ</label><input class="ctrl" id="payNote" style="margin-top:4px"></div>
+      <button class="btn btn-primary" onclick="submitPayInvoice()" style="width:100%">💾 บันทึกและออกใบเสร็จ</button></div></div></div>`;
+    payInvChanged();
+  }catch(e){toast(e.message,'error');}
+}
+function payInvChanged(){
+  const id=parseInt(document.getElementById('payInv').value); const i=(window._payInvs||[]).find(x=>x.id===id);
+  document.getElementById('payAmt').value=i?(i.total-i.paid_amount).toFixed(2):'';
+}
+async function submitPayInvoice(){
+  const id=parseInt(document.getElementById('payInv').value); const amount=parseFloat(document.getElementById('payAmt').value);
+  if(!id){toast('กรุณาเลือกใบแจ้งหนี้','error');return;}
+  if(!(amount>0)){toast('กรุณาใส่จำนวนเงิน','error');return;}
+  try{
+    const res=await api.post('/invoices/'+id+'/pay',{amount,method:document.getElementById('payMethod').value,note:document.getElementById('payNote').value});
+    toast('✅ ออกใบเสร็จ '+res.receipt_no+' เรียบร้อย','success');CM();
+    if(document.getElementById('rcT')) await loadVouchers(); if(document.getElementById('invT')) loadInvoices();
+    if(res.receipt_id) printVoucher(res.receipt_id);
+  }catch(e){toast(e.message,'error');}
+}
+
+// ---------- ขายเงินสด (ใช้ฟอร์มเดียวกับใบแจ้งหนี้ แต่รับเงินทันที) ----------
+async function loadCashSales(){
+  const el=document.getElementById('csT'); if(!el) return;
+  try{
+    if(!branches||!branches.length) branches=safeArray(await api.get('/branches'));
+    BO.cs=safeArray(await api.get('/invoices')).filter(i=>i.doc_type==='cash');
+    const sb=document.getElementById('csBranch'); if(sb&&!sb.dataset.f){sb.innerHTML=boBranchOpts();sb.dataset.f=1;}
+    renderCashSales();
+  }catch(e){toast(e.message,'error');}
+}
+function renderCashSales(){
+  const bf=document.getElementById('csBranch').value;
+  const rows=(BO.cs||[]).filter(r=>!bf||String(r.branch_id)===bf);
+  document.getElementById('csT').innerHTML=rows.length?rows.map(r=>`<tr><td style="font-family:'IBM Plex Mono',monospace;font-size:11px">${esc(r.invoice_no)}</td><td>${fmt.d(r.issue_date)}</td>
+    <td>${esc(r.business_name||r.contact_name||'ลูกค้าทั่วไป')}</td><td>${esc(r.branch_code||'-')}</td><td class="c-right">${fmt.b(r.total)}</td>
+    <td style="white-space:nowrap"><button class="btn btn-secondary btn-sm" onclick="printInvoice(${r.id})">🖨️ บิลขาย</button></td></tr>`).join(''):'<tr><td colspan="6" style="text-align:center;color:var(--text-muted)">ยังไม่มีรายการขายเงินสด</td></tr>';
+}
+let _cashMode=false;
+async function showCashSaleModal(){
+  _cashMode=true; await _showInvModalBase();
+  const m=document.querySelector('#MC .mt'); if(m) m.textContent='💵 ขายเงินสด';
+  const due=document.getElementById('invDue'); if(due){const w=due.parentElement; w.innerHTML='<label class="lbl">วิธีรับเงิน</label><select class="ctrl" id="invPayMethod" style="margin-top:4px">'+methodOptions()+'</select>';}
+  const sv=document.querySelector('#MC .btn-primary[onclick="saveInvoice()"]'); if(sv) sv.textContent='💾 บันทึกขายเงินสด (รับเงินแล้ว)';
+}
+
+// ---------- ใบลดหนี้ / เพิ่มหนี้ ----------
+async function loadDebtNotes(){
+  const el=document.getElementById('debtT'); if(!el) return;
+  try{
+    if(!branches||!branches.length) branches=safeArray(await api.get('/branches'));
+    BO.dn=safeArray(await api.get('/debt-notes'));
+    renderDebtNotes();
+  }catch(e){toast(e.message,'error');}
+}
+function renderDebtNotes(){
+  const rows=BO.dn||[];
+  document.getElementById('debtT').innerHTML=rows.length?rows.map(r=>`<tr><td style="font-family:'IBM Plex Mono',monospace;font-size:11px">${esc(r.doc_no)}</td>
+    <td>${r.note_type==='credit'?'<span class="badge bs">ใบลดหนี้</span>':'<span class="badge bw">ใบเพิ่มหนี้</span>'}</td><td>${fmt.d(r.issue_date)}</td>
+    <td>${esc(r.business_name||r.contact_name||'-')}</td><td>${esc(r.ref_invoice_no||'— ไม่อ้างอิง —')}</td><td class="c-right">${fmt.b(r.amount)}</td><td>${esc(r.reason||'')}</td>
+    <td><button class="btn btn-secondary btn-sm" onclick="printDebtNote(${r.id})">🖨️</button></td></tr>`).join(''):'<tr><td colspan="8" style="text-align:center;color:var(--text-muted)">ยังไม่มีเอกสาร</td></tr>';
+}
+async function printDebtNote(id){
+  const r=(BO.dn||[]).find(x=>x.id===id); if(!r) return; const cr=r.note_type==='credit';
+  await printDocument({docType:cr?'credit_note':'debit_note',docTitle:cr?'ใบลดหนี้ / Credit Note':'ใบเพิ่มหนี้ / Debit Note',docNo:r.doc_no,docDate:r.issue_date,refNo:r.ref_invoice_no||'',branchName:r.branch_code,
+    contact:{business_name:r.business_name,contact_name:r.contact_name},items:[{name:(cr?'ลดหนี้: ':'เพิ่มหนี้: ')+(r.reason||''),qty:1,unit:'',price:r.amount,amount:r.amount}],
+    subtotal:r.amount,discount:0,total:r.amount,note:r.ref_invoice_no?'อ้างอิงใบแจ้งหนี้ '+r.ref_invoice_no:'',signLabels:['ผู้อนุมัติ','ผู้จัดทำ']});
+}
+async function showDebtNoteModal(){
+  try{
+    const [invs,contacts]=await Promise.all([api.get('/invoices').then(safeArray),api.get('/contacts').then(safeArray).catch(()=>[])]);
+    if(!branches||!branches.length) branches=safeArray(await api.get('/branches'));
+    window._dnInvs=invs.filter(i=>i.status!=='cancelled');
+    document.getElementById('MC').innerHTML=`<div class="modal-overlay" onclick="if(event.target===this)CM()"><div class="modal" style="max-width:540px">
+    <div class="mh"><div class="mt">📋 สร้างใบลดหนี้ / ใบเพิ่มหนี้</div><button class="mc" onclick="CM()">✕</button></div>
+    <div style="display:grid;gap:10px">
+      <div><label class="lbl">ประเภทเอกสาร</label><select class="ctrl" id="dnType" onchange="dnModeChanged()" style="margin-top:4px"><option value="credit">ใบลดหนี้ (ลดยอด)</option><option value="debit">ใบเพิ่มหนี้ (เพิ่มยอด)</option></select></div>
+      <div><label class="lbl">วิธีสร้าง</label><select class="ctrl" id="dnMode" onchange="dnModeChanged()" style="margin-top:4px"><option value="ref">ปรับจากใบแจ้งหนี้ที่อยู่ในระบบแล้ว</option><option value="new">สร้างเอกสารใหม่ (ไม่อ้างอิงใบแจ้งหนี้)</option></select></div>
+      <div id="dnRefBox"><label class="lbl">ใบแจ้งหนี้</label><select class="ctrl" id="dnInv" onchange="dnInvChanged()" style="margin-top:4px"><option value="">— เลือกใบแจ้งหนี้ —</option>
+        ${window._dnInvs.map(i=>`<option value="${i.id}">${esc(i.invoice_no)} · ${esc(i.business_name||i.contact_name||'ลูกค้าทั่วไป')} · ยอด ${fmt.b(i.total)} · ค้าง ${fmt.b(i.total-i.paid_amount)}</option>`).join('')}</select>
+        <div id="dnInvHint" style="font-size:12px;color:var(--text-muted);margin-top:4px"></div></div>
+      <div id="dnNewBox" style="display:none;grid-template-columns:1fr 1fr;gap:10px">
+        <div><label class="lbl">สาขา</label><select class="ctrl" id="dnBranch" style="margin-top:4px">${(branches||[]).map(b=>`<option value="${b.id}">${esc(b.name||b.code)}</option>`).join('')}</select></div>
+        <div><label class="lbl">ลูกค้า</label><select class="ctrl" id="dnContact" style="margin-top:4px"><option value="">— ลูกค้าทั่วไป —</option>${contacts.map(c=>`<option value="${c.id}">${esc(c.business_name||c.contact_name)}</option>`).join('')}</select></div></div>
+      <div><label class="lbl">จำนวนเงิน (บาท)</label><input type="number" class="ctrl" id="dnAmt" min="0" step="0.01" style="margin-top:4px"></div>
+      <div><label class="lbl">เหตุผล</label><textarea class="ctrl" id="dnReason" rows="2" style="margin-top:4px" placeholder="เช่น ไข่แตกเสียหาย / คืนสินค้า / ราคาผิด"></textarea></div>
+      <button class="btn btn-primary" onclick="saveDebtNote()" style="width:100%">💾 บันทึกเอกสาร</button></div></div></div>`;
+    dnModeChanged();
+  }catch(e){toast(e.message,'error');}
+}
+function dnModeChanged(){
+  const ref=document.getElementById('dnMode').value==='ref';
+  document.getElementById('dnRefBox').style.display=ref?'block':'none';
+  document.getElementById('dnNewBox').style.display=ref?'none':'grid';
+}
+function dnInvChanged(){
+  const i=(window._dnInvs||[]).find(x=>x.id===parseInt(document.getElementById('dnInv').value));
+  document.getElementById('dnInvHint').textContent=i?`ยอดใบแจ้งหนี้ ${fmt.b(i.total)} · ชำระแล้ว ${fmt.b(i.paid_amount)} · ลดหนี้ได้สูงสุด ${fmt.b(i.total-i.paid_amount)}`:'';
+}
+async function saveDebtNote(){
+  const ref=document.getElementById('dnMode').value==='ref';
+  const body={note_type:document.getElementById('dnType').value,amount:parseFloat(document.getElementById('dnAmt').value),reason:document.getElementById('dnReason').value.trim()};
+  if(ref){body.ref_invoice_id=parseInt(document.getElementById('dnInv').value)||null; if(!body.ref_invoice_id){toast('กรุณาเลือกใบแจ้งหนี้','error');return;}}
+  else{body.branch_id=parseInt(document.getElementById('dnBranch').value); body.contact_id=document.getElementById('dnContact').value||null;}
+  if(!(body.amount>0)){toast('กรุณาใส่จำนวนเงิน','error');return;}
+  if(!body.reason){toast('กรุณาระบุเหตุผล','error');return;}
+  try{const r=await api.post('/debt-notes',body);toast('✅ สร้าง '+r.doc_no+' เรียบร้อย','success');CM();await loadDebtNotes();const n=(BO.dn||[]).find(x=>x.doc_no===r.doc_no);if(n)printDebtNote(n.id);}
+  catch(e){toast(e.message,'error');}
+}
+
+// ---------- ผูกเข้ากับระบบเดิม ----------
+PAGE_LOADERS['goods-receipts']=loadGoodsReceipts;
+PAGE_LOADERS['receipt-vouchers']=loadVouchers;
+PAGE_LOADERS['cash-sales']=loadCashSales;
+PAGE_LOADERS['debt-notes']=loadDebtNotes;
+const _origLoadRecv=loadRecv;
+loadRecv=async function(){ if(document.getElementById('grT')&&IS_BACK) return loadGoodsReceipts(); return _origLoadRecv(); };
+const _origLoadInvoices=loadInvoices;
+loadInvoices=async function(){
+  await _origLoadInvoices();
+  // ซ่อนบิลขายเงินสดออกจากหน้าใบแจ้งหนี้ + เติมปุ่มรับชำระ
+  try{
+    const data=safeArray(await api.get('/invoices')); const el=document.getElementById('invT'); if(!el) return;
+    const rows=[...el.querySelectorAll('tr')];
+    data.forEach((inv,i)=>{const tr=rows[i]; if(!tr) return;
+      if(inv.doc_type==='cash'){tr.style.display='none';return;}
+      if(['unpaid','partial','overdue'].includes(inv.status)){const td=tr.lastElementChild; if(td) td.insertAdjacentHTML('afterbegin',`<button class="btn btn-primary btn-sm" onclick="showPayInvoiceModal(${inv.id})">💰 รับชำระ</button> `);}
+    });
+  }catch(e){}
+};
+PAGE_LOADERS.invoices=loadInvoices;
+
+
 // ============================================================
 // AUTO LOGIN — ถ้ามี token ที่ valid → เข้าระบบอัตโนมัติ
 // ============================================================
@@ -4410,7 +4664,7 @@ async function showAdjustModal() {
     <div class="mh"><div class="mt">📦 ปรับยอดคงคลัง — ${_curProdData.name}</div><button class="mc" onclick="CM()">✕</button></div>
     <div style="display:grid;gap:10px">
       <div>
-        <label class="lbl">สาขา *</label>
+        <label class="lbl">รับเข้าสาขา / คลังสินค้า *</label>
         <select class="ctrl" id="adjBranch" style="margin-top:4px" onchange="updateAdjCurrent()">
           ${branches.map(b=>`<option value="${b.id}">${b.name}</option>`).join('')}
         </select>
@@ -4662,11 +4916,6 @@ async function saveNewBranch() {
 function loadPromos() {
   const el = document.getElementById('promoT');
   if (el) el.innerHTML = '<tr><td colspan="5" style="text-align:center;color:var(--text-muted)">ยังไม่ได้พัฒนาโมดูลโปรโมชัน</td></tr>';
-}
-
-function loadDebtNotes() {
-  const el = document.getElementById('debtT');
-  if (el) el.innerHTML = '<tr><td colspan="6" style="text-align:center;color:var(--text-muted)">ยังไม่ได้พัฒนาโมดูลใบหนี้</td></tr>';
 }
 
 function loadExpenseDocs() {
@@ -5539,7 +5788,8 @@ async function loadInvoices() {
 
 let _invItems = [];
 
-async function showCreateInvoiceModal() {
+async function showCreateInvoiceModal(){ _cashMode=false; return _showInvModalBase(); }
+async function _showInvModalBase() {
   _invItems = [];
   const [contacts, prods] = await Promise.all([
     api.get('/contacts').catch(()=>[]),
@@ -5659,11 +5909,12 @@ async function saveInvoice() {
     discount: parseFloat(document.getElementById('invDiscount').value)||0,
     note: document.getElementById('invNote').value||''
   };
+  if (_cashMode) { body.doc_type='cash'; body.pay_method=document.getElementById('invPayMethod').value; }
   try {
     const result = await api.post('/invoices/manual', body);
-    toast('✅ บันทึกใบแจ้งหนี้ '+(result.invoice_no||'')+' เรียบร้อย','success');
+    toast('✅ บันทึก'+(_cashMode?'ขายเงินสด ':'ใบแจ้งหนี้ ')+(result.invoice_no||'')+' เรียบร้อย','success');
     CM();
-    loadInvoices();
+    if (_cashMode) { loadCashSales(); } else { loadInvoices(); }
     if (result.id) printInvoice(result.id);
   } catch(e) { toast(e.message,'error'); }
 }
@@ -6714,6 +6965,7 @@ async function cancelReceipt(id) {
     loadRecv();
   } catch(e) { toast(e.message,'error'); }
 }
+
 </script>
 </body>
 </html>
