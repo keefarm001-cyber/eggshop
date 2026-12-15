@@ -4968,15 +4968,16 @@ async function showPriceEditorModal() {
 
 async function loadCompanySettings() {
   try {
-    const data = await api.get('/company-settings').catch(()=>null);
-    if (!data) return;
-    if (document.getElementById('coName')) document.getElementById('coName').value = data.name||'';
-    if (document.getElementById('coTax')) document.getElementById('coTax').value = data.tax_id||'';
-    if (document.getElementById('coAddr')) document.getElementById('coAddr').value = data.address||'';
-    if (document.getElementById('coPhone')) document.getElementById('coPhone').value = data.phone||'';
+    const d = await api.get('/company-settings').catch(()=>null);
+    if (!d) return;
+    const set=(id,v)=>{const e=document.getElementById(id); if(e) e.value=v==null?'':v;};
+    set('csName',d.company_name); set('csNameEn',d.company_name_en); set('csTaxId',d.tax_id); set('csAddress',d.address);
+    set('csPhone',d.phone); set('csEmail',d.email); set('csBankName',d.bank_name); set('csBankAccName',d.bank_account_name);
+    set('csBankAcc',d.bank_account); set('csInvNote',d.invoice_note);
+    const pv=document.getElementById('csLogoPreview');
+    if (pv && d.logo_url) pv.innerHTML='<img src="'+d.logo_url+'" style="max-width:120px;max-height:80px;border-radius:8px">';
   } catch(e) { console.error('loadCompanySettings:', e); }
 }
-
 
 // ============================================================
 // STUB FUNCTIONS — หน้าที่ยังไม่ได้พัฒนา
@@ -5001,15 +5002,26 @@ async function loadEmployees() {
 
 async function saveCompanySettings() {
   try {
-    const body = {
-      name: document.getElementById('coName')?.value||'',
-      tax_id: document.getElementById('coTax')?.value||'',
-      address: document.getElementById('coAddr')?.value||'',
-      phone: document.getElementById('coPhone')?.value||'',
-    };
-    await api.put('/company-settings', body);
+    const v=id=>{const e=document.getElementById(id); return e?e.value:'';};
+    await api.put('/company-settings', {
+      company_name:v('csName'), company_name_en:v('csNameEn'), tax_id:v('csTaxId'), address:v('csAddress'),
+      phone:v('csPhone'), email:v('csEmail'), bank_name:v('csBankName'), bank_account_name:v('csBankAccName'),
+      bank_account:v('csBankAcc'), invoice_note:v('csInvNote')
+    });
     toast('บันทึกข้อมูลบริษัทเรียบร้อย','success');
+    await loadCompanySettings();   // โหลดกลับมาแสดงจากฐานข้อมูลจริง
   } catch(e) { toast(e.message,'error'); }
+}
+async function uploadCompanyLogo() {
+  const f=document.getElementById('csLogoFile')?.files?.[0];
+  if(!f){toast('กรุณาเลือกไฟล์รูปก่อน','error');return;}
+  try {
+    const fd=new FormData(); fd.append('logo',f);
+    const r=await fetch('/api/company-settings/logo',{method:'POST',headers:{'Authorization':'Bearer '+api.tok()},body:fd});
+    const j=await r.json().catch(()=>({}));
+    if(!r.ok) throw new Error(j.error||'อัพโหลดไม่สำเร็จ');
+    toast('อัพโหลดโลโก้เรียบร้อย','success'); loadCompanySettings();
+  } catch(e){ toast(e.message,'error'); }
 }
 
 async function showCreateBranchModal() {
@@ -5538,7 +5550,7 @@ async function printDocument(opts) {
       <td class="c-center">${i+1}</td>
       <td>${it.name}${it.detail?'<div class="item-detail">'+it.detail+'</div>':''}</td>
       <td class="c-center">${fmtMoney(it.qty).replace('.00','')}</td>
-      <td class="c-center">${it.unit||''}</td>
+      <td class="c-center">${String(it.unit||'').replace(/\s*[(（].*$/,'')}</td>
       <td class="c-right">${fmtMoney(it.price)}</td>
       <td class="c-right">${fmtMoney(it.amount)}</td>
     </tr>`).join('');
@@ -5557,10 +5569,12 @@ async function printDocument(opts) {
     '<!DOCTYPE html>',
     '\x3chtml lang="th">',
     '\x3chead><meta charset="UTF-8"><title>'+opts.docTitle+' '+(opts.docNo||'')+'<\/title>',
+    '<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>',
+    '<link href="https://fonts.googleapis.com/css2?family=Sarabun:wght@400;500;600;700&display=swap" rel="stylesheet">',
     '<style>',
     '@page{size:A4;margin:0}',
     '*{box-sizing:border-box;margin:0;padding:0}',
-    'body{font-family:"IBM Plex Sans Thai","Sarabun",sans-serif;font-size:12px;color:#1f2937;background:#e5e7eb}',
+    'body{font-family:"Sarabun","TH Sarabun New","Noto Sans Thai",Tahoma,sans-serif;font-size:13px;line-height:1.5;color:#111827;background:#e5e7eb}',
     '.toolbar{position:sticky;top:0;background:#1f2937;padding:10px 20px;display:flex;gap:10px;z-index:100;justify-content:center}',
     '.toolbar button{padding:8px 20px;border:none;border-radius:6px;cursor:pointer;font-family:"IBM Plex Sans Thai","Sarabun",sans-serif;font-size:13px;font-weight:600}',
     '@media print{.toolbar{display:none}body{background:#fff}.page{box-shadow:none!important;margin:0!important}}',
