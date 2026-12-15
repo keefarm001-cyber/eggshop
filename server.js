@@ -811,6 +811,8 @@ async function genDocNo(docType, branchCode) {
   const prefix = seq ? seq.prefix : docType.toUpperCase();
   // ใบเสนอราคา, ใบแจ้งหนี้, ใบเสร็จ, ใบลดหนี้, ใบเพิ่มหนี้ = ไม่มีรหัสสาขา
   const useBranch = !NO_BRANCH_DOCS.includes(docType) && branchCode;
+  // เอกสารฝั่งบัญชี: รูปแบบ INV2026120001 (ตัวอักษร + ปี ค.ศ. 4 หลัก + เดือน + ลำดับ 4 หลัก)
+  if (NO_BRANCH_DOCS.includes(docType)) return `${prefix}${now.getFullYear()}${String(now.getMonth()+1).padStart(2,'0')}${String(newSeq).padStart(4,'0')}`;
   return `${prefix}-${useBranch ? branchCode+'-' : ''}${ym}-${String(newSeq).padStart(4,'0')}`;
 }
 
@@ -906,6 +908,7 @@ const ALL_PERMISSIONS = [
     { key:'receipts', label:'ดูใบรับสินค้า (Pre)' },
     { key:'receipts_approve', label:'อนุมัติใบรับสินค้า (ใส่ราคา)' },
     { key:'debt_notes', label:'ใบลดหนี้/ใบเพิ่มหนี้' },
+    { key:'docs.own_only', label:'เห็นเฉพาะเอกสารที่ตัวเองสร้าง' },
   ]},
   { group:'สต๊อก', items:[
     { key:'stock_view', label:'ดูสต๊อกสินค้า' },
@@ -1267,6 +1270,7 @@ app.get('/api/stock/receipts', auth, async (req, res) => {
   const params = [];
   // ผู้จัดการ/สต๊อก เห็นเฉพาะสาขาตัวเอง (ซ่อนราคา) — เจ้าของ/แอดมินเห็นทุกสาขา
   if (!isOwner && req.user.branch_id) { params.push(req.user.branch_id); q += ` AND sr.branch_id=$${params.length}`; }
+  if (await ownOnly(req)) { params.push(req.user.id); q += ` AND sr.created_by=$${params.length}`; }
   if (req.query.status) { params.push(req.query.status); q += ` AND sr.status=$${params.length}`; }
   q += ' ORDER BY sr.created_at DESC LIMIT 200';
   const r = await pool.query(q, params);
@@ -1277,6 +1281,7 @@ app.get('/api/stock/receipts', auth, async (req, res) => {
 
 app.get('/api/stock/receipts/:id/items', auth, async (req, res) => {
   const isOwner = ['owner','admin'].includes(req.user.role);
+  if (!(await canSeeDoc(req,'stock_receipts',req.params.id))) return res.status(403).json({ error: 'ไม่มีสิทธิ์ดูเอกสารของผู้อื่น' });
   const r = await pool.query(`SELECT sri.*,p.name AS product_name,p.code FROM stock_receipt_items sri JOIN products p ON sri.product_id=p.id WHERE sri.receipt_id=$1`, [req.params.id]);
   if (!isOwner) r.rows.forEach(row => { row.cost_per_unit = null; row.total_cost = null; row.unit_cost = null; });
   res.json(r.rows);
@@ -1340,20 +1345,35 @@ app.post('/api/stock/receipts/:id/approve', auth, role('owner','admin'), async (
   } catch(e) { await client.query('ROLLBACK'); console.error(e); res.status(500).json({ error: e.message }); } finally { client.release(); }
 });
 
+// ===== สิทธิ์ "เห็นเฉพาะเอกสารที่ตัวเองสร้าง" =====
+// เจ้าของ/แอดมินเห็นทุกอย่างเสมอ — role อื่นถ้าติ๊กสิทธิ์ docs.own_only จะเห็น/แก้ได้เฉพาะเอกสารที่ created_by = ตัวเอง
+async function ownOnly(req) {
+  if (['owner','admin'].includes(req.user.role)) return false;
+  const r = await pool.query("SELECT 1 FROM role_permissions WHERE role_name=$1 AND permission='docs.own_only' AND granted=true", [req.user.role]);
+  return r.rows.length > 0;
+}
+// เช็คเอกสารรายใบ (ใช้กับ route ที่เข้าถึงด้วย id)
+async function canSeeDoc(req, table, id) {
+  if (!(await ownOnly(req))) return true;
+  const r = await pool.query(`SELECT created_by FROM ${table} WHERE id=$1`, [id]);
+  return !r.rows.length || r.rows[0].created_by === req.user.id;
+}
 // ===== เจ้าหนี้ซัพพลายเออร์ =====
 const AP_ROLES = ['owner','admin','accountant'];
 app.get('/api/payables', auth, role(...AP_ROLES), async (req, res) => {
+  const own = await ownOnly(req);
   const r = await pool.query(`SELECT sr.id,sr.doc_no,sr.receipt_date,sr.branch_id,b.code AS branch_code,b.name AS branch_name,
       COALESCE(NULLIF(TRIM(sr.supplier_name),''),'(ไม่ระบุผู้จำหน่าย)') AS supplier_name,sr.source_type,sr.total_cost,sr.ref_doc_no,
       COALESCE((SELECT SUM(spi.amount) FROM supplier_payment_items spi JOIN supplier_payments sp ON sp.id=spi.payment_id WHERE spi.receipt_id=sr.id AND sp.status='active'),0) AS paid
     FROM stock_receipts sr JOIN branches b ON b.id=sr.branch_id
-    WHERE sr.status='approved' AND COALESCE(sr.total_cost,0)>0 ORDER BY sr.receipt_date DESC, sr.id DESC LIMIT 1000`);
+    WHERE sr.status='approved' AND COALESCE(sr.total_cost,0)>0 ${own?'AND sr.created_by=$1':''} ORDER BY sr.receipt_date DESC, sr.id DESC LIMIT 1000`, own?[req.user.id]:[]);
   res.json(r.rows.map(x => ({ ...x, outstanding: Math.round((parseFloat(x.total_cost) - parseFloat(x.paid)) * 100) / 100 })));
 });
 app.get('/api/supplier-payments', auth, role(...AP_ROLES), async (req, res) => {
+  const own = await ownOnly(req);
   const r = await pool.query(`SELECT sp.*,u.full_name AS created_by_name,
       (SELECT json_agg(json_build_object('receipt_id',sr.id,'doc_no',sr.doc_no,'ref_doc_no',sr.ref_doc_no,'amount',spi.amount,'branch_code',b.code) ORDER BY sr.id) FROM supplier_payment_items spi JOIN stock_receipts sr ON sr.id=spi.receipt_id JOIN branches b ON b.id=sr.branch_id WHERE spi.payment_id=sp.id) AS items
-    FROM supplier_payments sp LEFT JOIN users u ON u.id=sp.created_by ORDER BY sp.created_at DESC LIMIT 300`);
+    FROM supplier_payments sp LEFT JOIN users u ON u.id=sp.created_by ${own?'WHERE sp.created_by=$1':''} ORDER BY sp.created_at DESC LIMIT 300`, own?[req.user.id]:[]);
   res.json(r.rows);
 });
 app.post('/api/supplier-payments', auth, role(...AP_ROLES), async (req, res) => {
@@ -1366,6 +1386,7 @@ app.post('/api/supplier-payments', auth, role(...AP_ROLES), async (req, res) => 
     await client.query('BEGIN');
     const rows = (await client.query(`SELECT sr.*,COALESCE((SELECT SUM(spi.amount) FROM supplier_payment_items spi JOIN supplier_payments sp ON sp.id=spi.payment_id WHERE spi.receipt_id=sr.id AND sp.status='active'),0) AS paid FROM stock_receipts sr WHERE sr.id = ANY($1::int[]) FOR UPDATE OF sr`, [ids])).rows;
     if (rows.length !== ids.length) { await client.query('ROLLBACK'); return res.status(404).json({ error: 'ไม่พบใบรับสินค้าบางใบ' }); }
+    if ((await ownOnly(req)) && rows.some(r => r.created_by !== req.user.id)) { await client.query('ROLLBACK'); return res.status(403).json({ error: 'ไม่มีสิทธิ์จัดการเอกสารของผู้อื่น' }); }
     const sup = new Set(rows.map(r => (r.supplier_name||'').trim()));
     if (sup.size > 1) { await client.query('ROLLBACK'); return res.status(400).json({ error: 'เลือกได้ครั้งละ 1 ซัพพลายเออร์เท่านั้น' }); }
     let total = 0; const lines = [];
@@ -1544,7 +1565,8 @@ app.delete('/api/contacts/:id', auth, role('owner','admin'), async (req, res) =>
 
 // QUOTATIONS
 app.get('/api/quotations', auth, role('owner','admin','accountant'), async (req, res) => {
-  const r = await pool.query(`SELECT q.*,c.business_name,c.contact_name,b.code AS branch_code FROM quotations q LEFT JOIN contacts c ON q.contact_id=c.id JOIN branches b ON q.branch_id=b.id ORDER BY q.created_at DESC`);
+  const own = await ownOnly(req);
+  const r = await pool.query(`SELECT q.*,c.business_name,c.contact_name,b.code AS branch_code FROM quotations q LEFT JOIN contacts c ON q.contact_id=c.id JOIN branches b ON q.branch_id=b.id ${own?'WHERE q.created_by=$1':''} ORDER BY q.created_at DESC`, own?[req.user.id]:[]);
   res.json(r.rows);
 });
 app.post('/api/quotations', auth, role('owner','admin','accountant'), async (req, res) => {
@@ -1567,6 +1589,7 @@ app.post('/api/quotations', auth, role('owner','admin','accountant'), async (req
   } catch(e) { await client.query('ROLLBACK'); console.error(e); res.status(500).json({ error: 'เกิดข้อผิดพลาด' }); } finally { client.release(); }
 });
 app.get('/api/quotations/:id/items', auth, role('owner','admin','accountant'), async (req, res) => {
+  if (!(await canSeeDoc(req,'quotations',req.params.id))) return res.status(403).json({ error: 'ไม่มีสิทธิ์ดูเอกสารของผู้อื่น' });
   const r = await pool.query(`SELECT qi.*,p.name AS product_name FROM quotation_items qi LEFT JOIN products p ON qi.product_id=p.id WHERE qi.quotation_id=$1`, [req.params.id]);
   res.json(r.rows);
 });
@@ -1667,7 +1690,8 @@ app.get('/api/sales/:id/items', auth, async (req, res) => {
 
 // INVOICES
 app.get('/api/invoices', auth, role('owner','admin','accountant'), async (req, res) => {
-  const r = await pool.query(`SELECT i.*,c.contact_name,c.business_name,c.address AS contact_address,c.tax_id AS contact_tax_id,b.code AS branch_code,b.name AS branch_name,u.full_name AS created_by_name FROM invoices i LEFT JOIN contacts c ON i.contact_id=c.id LEFT JOIN branches b ON i.branch_id=b.id LEFT JOIN users u ON i.created_by=u.id ORDER BY i.created_at DESC`);
+  const own = await ownOnly(req);
+  const r = await pool.query(`SELECT i.*,c.contact_name,c.business_name,c.address AS contact_address,c.tax_id AS contact_tax_id,b.code AS branch_code,b.name AS branch_name,u.full_name AS created_by_name FROM invoices i LEFT JOIN contacts c ON i.contact_id=c.id LEFT JOIN branches b ON i.branch_id=b.id LEFT JOIN users u ON i.created_by=u.id ${own?'WHERE i.created_by=$1':''} ORDER BY i.created_at DESC`, own?[req.user.id]:[]);
   res.json(r.rows);
 });
 app.post('/api/invoices/manual', auth, role('owner','admin','accountant'), async (req, res) => {
@@ -1739,6 +1763,7 @@ app.post('/api/invoices/:id/pay', auth, role('owner','admin','accountant'), asyn
     const inv = await client.query('SELECT * FROM invoices WHERE id=$1 FOR UPDATE', [req.params.id]);
     const iv = inv.rows[0];
     if (!iv) { await client.query('ROLLBACK'); return res.status(404).json({ error: 'ไม่พบใบแจ้งหนี้' }); }
+    if ((await ownOnly(req)) && iv.created_by !== req.user.id) { await client.query('ROLLBACK'); return res.status(403).json({ error: 'ไม่มีสิทธิ์จัดการเอกสารของผู้อื่น' }); }
     if (iv.status === 'cancelled') { await client.query('ROLLBACK'); return res.status(400).json({ error: 'ใบแจ้งหนี้นี้ถูกยกเลิกแล้ว' }); }
     const balance = Math.round((parseFloat(iv.total) - parseFloat(iv.paid_amount||0)) * 100) / 100;
     if (amount > balance + 0.001) { await client.query('ROLLBACK'); return res.status(400).json({ error: 'รับเงินเกินยอดค้างชำระ (ค้าง ' + balance.toFixed(2) + ' บาท)' }); }
@@ -1755,9 +1780,10 @@ app.post('/api/invoices/:id/pay', auth, role('owner','admin','accountant'), asyn
 
 // ใบเสร็จรับเงิน (ระบบบัญชี)
 app.get('/api/payment-receipts', auth, role('owner','admin','accountant'), async (req, res) => {
+  const own = await ownOnly(req);
   const r = await pool.query(`SELECT pr.*,i.invoice_no,i.doc_type,c.business_name,c.contact_name,c.address AS contact_address,c.tax_id AS contact_tax_id,b.code AS branch_code,b.name AS branch_name,u.full_name AS created_by_name
     FROM payment_receipts pr LEFT JOIN invoices i ON pr.invoice_id=i.id LEFT JOIN contacts c ON pr.contact_id=c.id LEFT JOIN branches b ON pr.branch_id=b.id LEFT JOIN users u ON pr.created_by=u.id
-    ORDER BY pr.created_at DESC LIMIT 500`);
+    ${own?'WHERE pr.created_by=$1':''} ORDER BY pr.created_at DESC LIMIT 500`, own?[req.user.id]:[]);
   res.json(r.rows);
 });
 app.post('/api/payment-receipts/:id/cancel', auth, role('owner','admin'), async (req, res) => {
@@ -1809,6 +1835,7 @@ app.get('/api/expenses', auth, role('owner','admin','accountant'), async (req, r
   if (branch_id) { params.push(branch_id); q += ` AND e.branch_id=$${params.length}`; }
   if (date_from) { params.push(date_from); q += ` AND e.expense_date>=$${params.length}`; }
   if (date_to) { params.push(date_to); q += ` AND e.expense_date<=$${params.length}`; }
+  if (await ownOnly(req)) { params.push(req.user.id); q += ` AND e.created_by=$${params.length}`; }
   q += ' ORDER BY e.expense_date DESC LIMIT 100';
   const r = await pool.query(q, params);
   res.json(r.rows);
@@ -1837,9 +1864,10 @@ app.post('/api/expense-categories', auth, role('owner','admin'), async (req, res
 
 // DEBT NOTES (ใบลดหนี้ / ใบเพิ่มหนี้)
 app.get('/api/debt-notes', auth, role('owner','admin','accountant'), async (req, res) => {
+  const own = await ownOnly(req);
   const r = await pool.query(`SELECT dn.*,c.business_name,c.contact_name,b.code AS branch_code,i.invoice_no AS ref_invoice_no
     FROM debt_notes dn LEFT JOIN contacts c ON dn.contact_id=c.id JOIN branches b ON dn.branch_id=b.id
-    LEFT JOIN invoices i ON dn.ref_invoice_id=i.id ORDER BY dn.created_at DESC`);
+    LEFT JOIN invoices i ON dn.ref_invoice_id=i.id ${own?'WHERE dn.created_by=$1':''} ORDER BY dn.created_at DESC`, own?[req.user.id]:[]);
   res.json(r.rows);
 });
 app.post('/api/debt-notes', auth, role('owner','admin','accountant'), async (req, res) => {
@@ -1856,6 +1884,7 @@ app.post('/api/debt-notes', auth, role('owner','admin','accountant'), async (req
     if (ref_invoice_id) {
       inv = (await client.query('SELECT * FROM invoices WHERE id=$1 FOR UPDATE', [ref_invoice_id])).rows[0];
       if (!inv) { await client.query('ROLLBACK'); return res.status(404).json({ error: 'ไม่พบใบแจ้งหนี้ที่อ้างอิง' }); }
+      if ((await ownOnly(req)) && inv.created_by !== req.user.id) { await client.query('ROLLBACK'); return res.status(403).json({ error: 'ไม่มีสิทธิ์อ้างอิงเอกสารของผู้อื่น' }); }
       if (inv.status === 'cancelled') { await client.query('ROLLBACK'); return res.status(400).json({ error: 'ใบแจ้งหนี้นี้ถูกยกเลิกแล้ว' }); }
       if (note_type === 'credit') {
         const balance = parseFloat(inv.total) - parseFloat(inv.paid_amount||0);
@@ -1999,14 +2028,17 @@ app.delete('/api/bundles/:id', auth, role('owner','admin','manager'), async (req
 // EXPENSE DOCS API
 // ============================================================
 app.get('/api/expense-docs', auth, role('owner','admin','accountant'), async (req, res) => {
+  const own = await ownOnly(req);
   const r = await pool.query(`SELECT ed.*,b.code AS branch_code,c.business_name,c.contact_name AS ct_name
     FROM expense_docs ed JOIN branches b ON ed.branch_id=b.id
     LEFT JOIN contacts c ON ed.contact_id=c.id
-    ORDER BY ed.created_at DESC`);
+    ${own?'WHERE ed.created_by=$1':''}
+    ORDER BY ed.created_at DESC`, own?[req.user.id]:[]);
   res.json(r.rows);
 });
 
 app.get('/api/expense-docs/:id', auth, role('owner','admin','accountant'), async (req, res) => {
+  if (!(await canSeeDoc(req,'expense_docs',req.params.id))) return res.status(403).json({ error: 'ไม่มีสิทธิ์ดูเอกสารของผู้อื่น' });
   const doc = await pool.query(`SELECT ed.*,b.code AS branch_code FROM expense_docs ed JOIN branches b ON ed.branch_id=b.id WHERE ed.id=$1`,[req.params.id]);
   const items = await pool.query('SELECT * FROM expense_doc_items WHERE doc_id=$1 ORDER BY item_no',[req.params.id]);
   if (!doc.rows[0]) return res.status(404).json({error:'ไม่พบเอกสาร'});
@@ -3298,7 +3330,7 @@ app.delete('/api/products/:id/prices/:priceId', auth, role('owner','admin','mana
   } catch(e) { res.status(500).json({ error: e.message }); }
 });
 
-app.put('/api/permissions/:role', auth, async (req, res) => {
+app.put('/api/permissions/:role', auth, role('owner','admin'), async (req, res) => {
   const { permissions } = req.body;
   if (!Array.isArray(permissions)) return res.status(400).json({ error: 'permissions must be array' });
   const client = await pool.connect();
@@ -3350,6 +3382,7 @@ app.delete('/api/price-qty-tiers/:id', auth, role('owner','admin'), async (req, 
 
 
 app.get('/api/invoices/:id/items', auth, role('owner','admin','accountant'), async (req, res) => {
+  if (!(await canSeeDoc(req,'invoices',req.params.id))) return res.status(403).json({ error: 'ไม่มีสิทธิ์ดูเอกสารของผู้อื่น' });
   try {
     const r = await pool.query(`SELECT ii.*,p.name AS product_name FROM invoice_items ii LEFT JOIN products p ON ii.product_id=p.id WHERE ii.invoice_id=$1`, [req.params.id]);
     res.json(r.rows);
