@@ -410,6 +410,10 @@ async function initSchema() {
     // ---- ระบบบัญชี: ขายเงินสด / ใบเสร็จรับเงิน ----
     await pool.query("ALTER TABLE invoices ADD COLUMN IF NOT EXISTS doc_type VARCHAR(10) DEFAULT 'invoice'").catch(()=>{});
     await pool.query(`CREATE TABLE IF NOT EXISTS payment_receipts (id SERIAL PRIMARY KEY, doc_no VARCHAR(30) UNIQUE NOT NULL, invoice_id INTEGER REFERENCES invoices(id), payment_id INTEGER, contact_id INTEGER REFERENCES contacts(id), branch_id INTEGER REFERENCES branches(id), receipt_date DATE NOT NULL DEFAULT CURRENT_DATE, amount NUMERIC(10,2) NOT NULL, method VARCHAR(20), note TEXT, status VARCHAR(20) DEFAULT 'active', cancelled_at TIMESTAMPTZ, created_by INTEGER REFERENCES users(id), created_at TIMESTAMPTZ DEFAULT NOW())`).catch(e=>console.error('payment_receipts',e.message));
+    // ---- เจ้าหนี้ซัพพลายเออร์: ใบสำคัญจ่าย (จ่ายหลายใบรับสินค้าในครั้งเดียวได้) ----
+    await pool.query(`CREATE TABLE IF NOT EXISTS supplier_payments (id SERIAL PRIMARY KEY, doc_no VARCHAR(30) UNIQUE NOT NULL, supplier_name TEXT, pay_date DATE NOT NULL DEFAULT CURRENT_DATE, method VARCHAR(20), total_amount NUMERIC(12,2) NOT NULL, note TEXT, status VARCHAR(20) DEFAULT 'active', cancelled_at TIMESTAMPTZ, created_by INTEGER REFERENCES users(id), created_at TIMESTAMPTZ DEFAULT NOW())`).catch(e=>console.error('supplier_payments',e.message));
+    await pool.query(`CREATE TABLE IF NOT EXISTS supplier_payment_items (id SERIAL PRIMARY KEY, payment_id INTEGER REFERENCES supplier_payments(id), receipt_id INTEGER REFERENCES stock_receipts(id), amount NUMERIC(12,2) NOT NULL)`).catch(e=>console.error('supplier_payment_items',e.message));
+    await pool.query("INSERT INTO doc_sequences (doc_type,prefix,last_seq,year_month) VALUES ('supplier_pay','PV',0,'') ON CONFLICT (doc_type) DO NOTHING").catch(()=>{});
     await pool.query("INSERT INTO doc_sequences (doc_type,prefix,last_seq,year_month) VALUES ('cash_sale','CS',0,'') , ('receipt_voucher','RC',0,'') ON CONFLICT (doc_type) DO NOTHING").catch(()=>{});
     // stock_receipts source_type
     await pool.query("ALTER TABLE stock_receipts ADD COLUMN IF NOT EXISTS source_type VARCHAR(20) DEFAULT 'outside'").catch(()=>{});
@@ -789,7 +793,7 @@ function role(...roles) { return (req, res, next) => { if (!roles.includes(req.u
 // DOC NUMBER GENERATOR
 // ============================================================
 // docTypes ที่ไม่ต้องมีรหัสสาขา
-const NO_BRANCH_DOCS = ['invoice','receipt','quotation','debit_note','credit_note','cash_sale','receipt_voucher'];
+const NO_BRANCH_DOCS = ['supplier_pay','invoice','receipt','quotation','debit_note','credit_note','cash_sale','receipt_voucher'];
 
 async function genDocNo(docType, branchCode) {
   const now = new Date();
@@ -1331,6 +1335,75 @@ app.post('/api/stock/receipts/:id/approve', auth, role('owner','admin'), async (
     await client.query('COMMIT');
     res.json({ message: 'อนุมัติใบรับสินค้าเรียบร้อย', doc_no: grDocNo });
   } catch(e) { await client.query('ROLLBACK'); console.error(e); res.status(500).json({ error: e.message }); } finally { client.release(); }
+});
+
+// ===== เจ้าหนี้ซัพพลายเออร์ =====
+const AP_ROLES = ['owner','admin','accountant'];
+app.get('/api/payables', auth, role(...AP_ROLES), async (req, res) => {
+  const r = await pool.query(`SELECT sr.id,sr.doc_no,sr.receipt_date,sr.branch_id,b.code AS branch_code,b.name AS branch_name,
+      COALESCE(NULLIF(TRIM(sr.supplier_name),''),'(ไม่ระบุผู้จำหน่าย)') AS supplier_name,sr.source_type,sr.total_cost,
+      COALESCE((SELECT SUM(spi.amount) FROM supplier_payment_items spi JOIN supplier_payments sp ON sp.id=spi.payment_id WHERE spi.receipt_id=sr.id AND sp.status='active'),0) AS paid
+    FROM stock_receipts sr JOIN branches b ON b.id=sr.branch_id
+    WHERE sr.status='approved' AND COALESCE(sr.total_cost,0)>0 ORDER BY sr.receipt_date DESC, sr.id DESC LIMIT 1000`);
+  res.json(r.rows.map(x => ({ ...x, outstanding: Math.round((parseFloat(x.total_cost) - parseFloat(x.paid)) * 100) / 100 })));
+});
+app.get('/api/supplier-payments', auth, role(...AP_ROLES), async (req, res) => {
+  const r = await pool.query(`SELECT sp.*,u.full_name AS created_by_name,
+      (SELECT json_agg(json_build_object('receipt_id',sr.id,'doc_no',sr.doc_no,'amount',spi.amount,'branch_code',b.code) ORDER BY sr.id) FROM supplier_payment_items spi JOIN stock_receipts sr ON sr.id=spi.receipt_id JOIN branches b ON b.id=sr.branch_id WHERE spi.payment_id=sp.id) AS items
+    FROM supplier_payments sp LEFT JOIN users u ON u.id=sp.created_by ORDER BY sp.created_at DESC LIMIT 300`);
+  res.json(r.rows);
+});
+app.post('/api/supplier-payments', auth, role(...AP_ROLES), async (req, res) => {
+  const { receipt_ids, method, pay_date, note } = req.body;
+  const ids = [...new Set((receipt_ids || []).map(x => parseInt(x)).filter(Boolean))];
+  if (!ids.length) return res.status(400).json({ error: 'กรุณาเลือกใบรับสินค้าที่จะจ่าย' });
+  if (!['cash','transfer','qr','online'].includes(method)) return res.status(400).json({ error: 'กรุณาเลือกวิธีจ่ายเงิน' });
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const rows = (await client.query(`SELECT sr.*,COALESCE((SELECT SUM(spi.amount) FROM supplier_payment_items spi JOIN supplier_payments sp ON sp.id=spi.payment_id WHERE spi.receipt_id=sr.id AND sp.status='active'),0) AS paid FROM stock_receipts sr WHERE sr.id = ANY($1::int[]) FOR UPDATE OF sr`, [ids])).rows;
+    if (rows.length !== ids.length) { await client.query('ROLLBACK'); return res.status(404).json({ error: 'ไม่พบใบรับสินค้าบางใบ' }); }
+    const sup = new Set(rows.map(r => (r.supplier_name||'').trim()));
+    if (sup.size > 1) { await client.query('ROLLBACK'); return res.status(400).json({ error: 'เลือกได้ครั้งละ 1 ซัพพลายเออร์เท่านั้น' }); }
+    let total = 0; const lines = [];
+    for (const r of rows) {
+      const out = Math.round((parseFloat(r.total_cost||0) - parseFloat(r.paid)) * 100) / 100;
+      if (r.status !== 'approved' || !(parseFloat(r.total_cost) > 0)) { await client.query('ROLLBACK'); return res.status(400).json({ error: (r.doc_no||r.id) + ' ยังไม่ได้ใส่ราคาหรือไม่ได้เปิดใบรับสินค้า' }); }
+      if (!(out > 0)) { await client.query('ROLLBACK'); return res.status(400).json({ error: (r.doc_no||r.id) + ' จ่ายครบแล้ว' }); }
+      total += out; lines.push([r.id, out]);
+    }
+    const docNo = await genDocNo('supplier_pay', '');
+    const supName = rows[0].supplier_name ? rows[0].supplier_name.trim() : null;
+    const pay = await client.query('INSERT INTO supplier_payments (doc_no,supplier_name,pay_date,method,total_amount,note,created_by) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id', [docNo, supName, pay_date || new Date().toISOString().slice(0,10), method, Math.round(total*100)/100, note||null, req.user.id]);
+    for (const [rid, amt] of lines) await client.query('INSERT INTO supplier_payment_items (payment_id,receipt_id,amount) VALUES ($1,$2,$3)', [pay.rows[0].id, rid, amt]);
+    await client.query('COMMIT');
+    res.status(201).json({ message: 'บันทึกการจ่ายเงินเรียบร้อย', doc_no: docNo, id: pay.rows[0].id, total: Math.round(total*100)/100 });
+  } catch(e) { await client.query('ROLLBACK'); console.error(e); res.status(500).json({ error: 'เกิดข้อผิดพลาด' }); } finally { client.release(); }
+});
+app.post('/api/supplier-payments/:id/cancel', auth, role('owner','admin'), async (req, res) => {
+  const r = await pool.query("UPDATE supplier_payments SET status='cancelled',cancelled_at=NOW() WHERE id=$1 AND status='active' RETURNING id", [req.params.id]);
+  if (!r.rows.length) return res.status(400).json({ error: 'ไม่พบเอกสาร หรือยกเลิกไปแล้ว' });
+  res.json({ message: 'ยกเลิกใบสำคัญจ่ายเรียบร้อย ยอดกลับไปเป็นค้างจ่าย' });
+});
+
+// ใส่ราคาให้ใบรับสินค้าที่ตัดสต๊อกไปแล้วแต่ยังไม่มีราคา (ไม่แตะสต๊อก)
+app.post('/api/stock/receipts/:id/price', auth, role('owner','admin'), async (req, res) => {
+  const items = req.body.items || [];
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const rec = (await client.query('SELECT * FROM stock_receipts WHERE id=$1 FOR UPDATE', [req.params.id])).rows[0];
+    if (!rec) { await client.query('ROLLBACK'); return res.status(404).json({ error: 'ไม่พบเอกสาร' }); }
+    if (rec.status !== 'approved') { await client.query('ROLLBACK'); return res.status(400).json({ error: 'ใช้ได้เฉพาะใบที่เปิดแล้ว' }); }
+    for (const item of items) {
+      const cost = parseFloat(item.cost_per_unit) || 0;
+      await client.query('UPDATE stock_receipt_items SET unit_cost=$1 WHERE id=$2 AND receipt_id=$3', [cost, item.id, rec.id]);
+    }
+    const t = await client.query('SELECT COALESCE(SUM(unit_cost*qty_unit),0) AS t FROM stock_receipt_items WHERE receipt_id=$1', [rec.id]);
+    await client.query('UPDATE stock_receipts SET total_cost=$1,priced_by=$2,priced_at=NOW() WHERE id=$3', [t.rows[0].t, req.user.id, rec.id]);
+    await client.query('COMMIT');
+    res.json({ message: 'บันทึกราคาเรียบร้อย' });
+  } catch(e) { await client.query('ROLLBACK'); console.error(e); res.status(500).json({ error: 'เกิดข้อผิดพลาด' }); } finally { client.release(); }
 });
 
 app.post('/api/stock/receipts/:id/photo', auth, upload.single('photo'), async (req, res) => {
@@ -2957,7 +3030,7 @@ app.post('/api/stock/receipts', auth, async (req, res) => {
     await client.query('BEGIN');
     const branchR = await client.query('SELECT code FROM branches WHERE id=$1', [branch_id]);
     const bCode = branchR.rows[0]?.code||'';
-    const isApproved = status === 'approved' && ['owner','admin'].includes(req.user.role);
+    const isApproved = false; // ทุกคนต้องสร้างเป็นใบรับสินค้าชั่วคราวก่อน — เจ้าของใส่ราคา/เปิดใบรับสินค้าที่ระบบบัญชี
     const docNo = isApproved
       ? await genDocNo('stock_receipt', bCode)
       : 'PRE-'+bCode+'-'+new Date().toISOString().slice(2,7).replace('-','')+'-'+String(Date.now()).slice(-4);
@@ -4096,6 +4169,8 @@ app.put('/api/stock/receipts/:id/cancel', auth, role('owner','admin'), async (re
     if (!rec.rows.length) { await client.query('ROLLBACK'); return res.status(404).json({ error: 'ไม่พบเอกสาร' }); }
     const r = rec.rows[0];
     if (r.status === 'cancelled') { await client.query('ROLLBACK'); return res.status(400).json({ error: 'ยกเลิกแล้ว' }); }
+    const paidChk = await client.query("SELECT 1 FROM supplier_payment_items spi JOIN supplier_payments sp ON sp.id=spi.payment_id WHERE spi.receipt_id=$1 AND sp.status='active' LIMIT 1", [r.id]);
+    if (paidChk.rows.length) { await client.query('ROLLBACK'); return res.status(400).json({ error: 'ใบรับสินค้านี้จ่ายเงินซัพพลายเออร์แล้ว — ยกเลิกใบสำคัญจ่ายก่อน' }); }
 
     // ถ้าอนุมัติแล้ว → reverse stock
     if (r.status === 'approved') {
