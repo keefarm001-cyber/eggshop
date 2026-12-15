@@ -57,8 +57,11 @@ tr:hover td{background:#fafafa}
 .bs{background:#e8faf0;color:#16a34a}.be{background:#fef2f2;color:#dc2626}
 .bw{background:#fffbeb;color:#d97706}.bg{background:var(--surface2);color:var(--text-muted)}.bi{background:var(--info-dim);color:var(--info)}
 .modal-overlay{position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:1000;display:flex;align-items:center;justify-content:center;padding:16px}
-.modal{background:var(--surface);border-radius:14px;padding:22px;width:100%;max-width:500px;max-height:92vh;overflow-y:auto;box-shadow:0 20px 60px rgba(0,0,0,.2)}
-.mh{display:flex;align-items:center;justify-content:space-between;margin-bottom:16px}
+.modal{background:var(--surface);border-radius:14px;padding:28px 32px;width:100%;max-width:500px;min-width:min(94vw,780px);max-height:92vh;overflow-y:auto;box-shadow:0 20px 60px rgba(0,0,0,.2)}
+.mh{display:flex;align-items:center;justify-content:space-between;margin-bottom:20px}
+.modal .ctrl{padding:11px 14px}
+.modal .lbl{display:block;margin-bottom:2px}
+.modal [style*="display:grid"]{gap:14px!important}
 .mt{font-size:16px;font-weight:700}
 .mc{background:none;border:none;font-size:20px;cursor:pointer;color:var(--text-muted);line-height:1}
 .g2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
@@ -1146,7 +1149,7 @@ async function showRecvModal(isOwner=false) {
 
 
 function recvItemRow(n, prods) {
-  return `<div id="recvRow_${n}" style="display:grid;grid-template-columns:1fr 100px 90px 24px;gap:6px;margin-bottom:6px;align-items:center">
+  return `<div id="recvRow_${n}" style="display:grid;grid-template-columns:1fr 110px 150px 28px;gap:10px;margin-bottom:10px;align-items:center">
     <select class="ctrl" id="recvProd_${n}" style="font-size:13px">
       <option value="">เลือกสินค้า</option>
       ${prods.map(p=>`<option value="${p.id}" data-name="${p.name}">${p.name}</option>`).join('')}
@@ -1250,7 +1253,7 @@ async function showTrModal() {
 
 
 function trItemRow(n, prods) {
-  return `<div id="trRow_${n}" style="display:grid;grid-template-columns:1fr 90px 90px 24px;gap:6px;margin-bottom:6px;align-items:center">
+  return `<div id="trRow_${n}" style="display:grid;grid-template-columns:1fr 110px 150px 28px;gap:10px;margin-bottom:10px;align-items:center">
     <select class="ctrl" id="trProd_${n}" style="font-size:13px">
       <option value="">เลือกสินค้า</option>
       ${prods.map(p=>`<option value="${p.id}">${p.name}</option>`).join('')}
@@ -2010,7 +2013,7 @@ function addRecvItemRow() {
   const n = _recvRowCount;
   const div = document.createElement('div');
   div.id = 'recvRow_' + n;
-  div.style.cssText = 'display:grid;grid-template-columns:1fr 100px 90px 24px;gap:6px;margin-bottom:6px;align-items:center';
+  div.style.cssText = 'display:grid;grid-template-columns:1fr 110px 150px 28px;gap:10px;margin-bottom:10px;align-items:center';
   div.innerHTML = `
     <select class="ctrl" id="recvProd_${n}" style="font-size:13px">
       <option value="">เลือกสินค้า</option>
