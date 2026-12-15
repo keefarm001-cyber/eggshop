@@ -1455,11 +1455,11 @@ app.put('/api/contacts/:id', auth, async (req, res) => {
 app.delete('/api/contacts/:id', auth, role('owner','admin'), async (req, res) => { await pool.query('UPDATE contacts SET active=false WHERE id=$1', [req.params.id]); res.json({ message: 'ลบเรียบร้อย' }); });
 
 // QUOTATIONS
-app.get('/api/quotations', auth, async (req, res) => {
+app.get('/api/quotations', auth, role('owner','admin','accountant'), async (req, res) => {
   const r = await pool.query(`SELECT q.*,c.business_name,c.contact_name,b.code AS branch_code FROM quotations q LEFT JOIN contacts c ON q.contact_id=c.id JOIN branches b ON q.branch_id=b.id ORDER BY q.created_at DESC`);
   res.json(r.rows);
 });
-app.post('/api/quotations', auth, async (req, res) => {
+app.post('/api/quotations', auth, role('owner','admin','accountant'), async (req, res) => {
   const { branch_id, contact_id, valid_until, items, discount, note } = req.body;
   const client = await pool.connect();
   try {
@@ -1478,7 +1478,7 @@ app.post('/api/quotations', auth, async (req, res) => {
     res.status(201).json({ message: 'สร้างใบเสนอราคาเรียบร้อย', doc_no: docNo, id: qtId });
   } catch(e) { await client.query('ROLLBACK'); console.error(e); res.status(500).json({ error: 'เกิดข้อผิดพลาด' }); } finally { client.release(); }
 });
-app.get('/api/quotations/:id/items', auth, async (req, res) => {
+app.get('/api/quotations/:id/items', auth, role('owner','admin','accountant'), async (req, res) => {
   const r = await pool.query(`SELECT qi.*,p.name AS product_name FROM quotation_items qi LEFT JOIN products p ON qi.product_id=p.id WHERE qi.quotation_id=$1`, [req.params.id]);
   res.json(r.rows);
 });
@@ -1578,11 +1578,11 @@ app.get('/api/sales/:id/items', auth, async (req, res) => {
 });
 
 // INVOICES
-app.get('/api/invoices', auth, async (req, res) => {
+app.get('/api/invoices', auth, role('owner','admin','accountant'), async (req, res) => {
   const r = await pool.query(`SELECT i.*,c.contact_name,c.business_name,c.address AS contact_address,c.tax_id AS contact_tax_id,b.code AS branch_code,b.name AS branch_name,u.full_name AS created_by_name FROM invoices i LEFT JOIN contacts c ON i.contact_id=c.id LEFT JOIN branches b ON i.branch_id=b.id LEFT JOIN users u ON i.created_by=u.id ORDER BY i.created_at DESC`);
   res.json(r.rows);
 });
-app.post('/api/invoices/manual', auth, role('owner','admin','manager'), async (req, res) => {
+app.post('/api/invoices/manual', auth, role('owner','admin','accountant'), async (req, res) => {
   const { contact_id, branch_id, items, discount, due_date, note } = req.body;
   const client = await pool.connect();
   try {
@@ -1629,7 +1629,7 @@ app.post('/api/invoices/manual', auth, role('owner','admin','manager'), async (r
   finally { client.release(); }
 });
 
-app.post('/api/invoices/:id/pay', auth, async (req, res) => {
+app.post('/api/invoices/:id/pay', auth, role('owner','admin','accountant'), async (req, res) => {
   const { amount, method, note } = req.body;
   const client = await pool.connect();
   try {
@@ -1668,7 +1668,7 @@ app.post('/api/credit-sales/:id/pay', auth, async (req, res) => {
 });
 
 // EXPENSES
-app.get('/api/expenses', auth, async (req, res) => {
+app.get('/api/expenses', auth, role('owner','admin','accountant'), async (req, res) => {
   const { branch_id, date_from, date_to } = req.query;
   let q = `SELECT e.*,ec.name AS category_name,b.code AS branch_code,u.full_name AS created_by_name
     FROM expenses e JOIN expense_categories ec ON e.category_id=ec.id
@@ -1681,7 +1681,7 @@ app.get('/api/expenses', auth, async (req, res) => {
   const r = await pool.query(q, params);
   res.json(r.rows);
 });
-app.post('/api/expenses', auth, async (req, res) => {
+app.post('/api/expenses', auth, role('owner','admin','accountant'), async (req, res) => {
   const { branch_id, category_id, amount, expense_date, note, withholding_tax } = req.body;
   if (!branch_id||!category_id||!amount) return res.status(400).json({ error: 'กรุณากรอกข้อมูลให้ครบ' });
   try {
@@ -1690,7 +1690,7 @@ app.post('/api/expenses', auth, async (req, res) => {
     res.status(201).json({ message: 'บันทึกค่าใช้จ่ายเรียบร้อย', expense: r.rows[0] });
   } catch(e) { res.status(500).json({ error: 'เกิดข้อผิดพลาด' }); }
 });
-app.delete('/api/expenses/:id', auth, role('owner','admin','manager'), async (req, res) => {
+app.delete('/api/expenses/:id', auth, role('owner','admin','accountant'), async (req, res) => {
   await pool.query('DELETE FROM expenses WHERE id=$1', [req.params.id]);
   res.json({ message: 'ลบเรียบร้อย' });
 });
@@ -1704,13 +1704,13 @@ app.post('/api/expense-categories', auth, role('owner','admin'), async (req, res
 });
 
 // DEBT NOTES (ใบลดหนี้ / ใบเพิ่มหนี้)
-app.get('/api/debt-notes', auth, async (req, res) => {
+app.get('/api/debt-notes', auth, role('owner','admin','accountant'), async (req, res) => {
   const r = await pool.query(`SELECT dn.*,c.business_name,c.contact_name,b.code AS branch_code,i.invoice_no AS ref_invoice_no
     FROM debt_notes dn LEFT JOIN contacts c ON dn.contact_id=c.id JOIN branches b ON dn.branch_id=b.id
     LEFT JOIN invoices i ON dn.ref_invoice_id=i.id ORDER BY dn.created_at DESC`);
   res.json(r.rows);
 });
-app.post('/api/debt-notes', auth, role('owner','admin','manager'), async (req, res) => {
+app.post('/api/debt-notes', auth, role('owner','admin','accountant'), async (req, res) => {
   const { note_type, branch_id, contact_id, ref_invoice_id, amount, reason } = req.body;
   const client = await pool.connect();
   try {
@@ -1847,7 +1847,7 @@ app.delete('/api/bundles/:id', auth, role('owner','admin','manager'), async (req
 // ============================================================
 // EXPENSE DOCS API
 // ============================================================
-app.get('/api/expense-docs', auth, async (req, res) => {
+app.get('/api/expense-docs', auth, role('owner','admin','accountant'), async (req, res) => {
   const r = await pool.query(`SELECT ed.*,b.code AS branch_code,c.business_name,c.contact_name AS ct_name
     FROM expense_docs ed JOIN branches b ON ed.branch_id=b.id
     LEFT JOIN contacts c ON ed.contact_id=c.id
@@ -1855,14 +1855,14 @@ app.get('/api/expense-docs', auth, async (req, res) => {
   res.json(r.rows);
 });
 
-app.get('/api/expense-docs/:id', auth, async (req, res) => {
+app.get('/api/expense-docs/:id', auth, role('owner','admin','accountant'), async (req, res) => {
   const doc = await pool.query(`SELECT ed.*,b.code AS branch_code FROM expense_docs ed JOIN branches b ON ed.branch_id=b.id WHERE ed.id=$1`,[req.params.id]);
   const items = await pool.query('SELECT * FROM expense_doc_items WHERE doc_id=$1 ORDER BY item_no',[req.params.id]);
   if (!doc.rows[0]) return res.status(404).json({error:'ไม่พบเอกสาร'});
   res.json({...doc.rows[0], items: items.rows});
 });
 
-app.post('/api/expense-docs', auth, async (req, res) => {
+app.post('/api/expense-docs', auth, role('owner','admin','accountant'), async (req, res) => {
   const { branch_id, contact_id, contact_name, contact_address, contact_tax_id, doc_date, due_date, credit_days, items, discount_pct, vat_pct, withholding_tax, ref_no, note, internal_note } = req.body;
   const client = await pool.connect();
   try {
@@ -1896,7 +1896,7 @@ app.post('/api/expense-docs', auth, async (req, res) => {
   finally{client.release();}
 });
 
-app.post('/api/expense-docs/:id/attachment', auth, upload.single('file'), async (req,res) => {
+app.post('/api/expense-docs/:id/attachment', auth, role('owner','admin','accountant'), upload.single('file'), async (req,res) => {
   if (!req.file) return res.status(400).json({error:'กรุณาเลือกไฟล์'});
   await pool.query('UPDATE expense_docs SET attachment_url=$1 WHERE id=$2',['/uploads/'+req.file.filename,req.params.id]);
   res.json({message:'อัพโหลดเรียบร้อย',url:'/uploads/'+req.file.filename});
@@ -3198,7 +3198,7 @@ app.delete('/api/price-qty-tiers/:id', auth, role('owner','admin'), async (req, 
 });
 
 
-app.get('/api/invoices/:id/items', auth, async (req, res) => {
+app.get('/api/invoices/:id/items', auth, role('owner','admin','accountant'), async (req, res) => {
   try {
     const r = await pool.query(`SELECT ii.*,p.name AS product_name FROM invoice_items ii LEFT JOIN products p ON ii.product_id=p.id WHERE ii.invoice_id=$1`, [req.params.id]);
     res.json(r.rows);
@@ -3209,21 +3209,21 @@ app.get('/api/invoices/:id/items', auth, async (req, res) => {
 // ============================================================
 // DELETE / VOID DOCUMENTS
 // ============================================================
-app.delete('/api/quotations/:id', auth, role('owner','admin','manager'), async (req, res) => {
+app.delete('/api/quotations/:id', auth, role('owner','admin','accountant'), async (req, res) => {
   try {
     await pool.query('DELETE FROM quotations WHERE id=$1', [req.params.id]);
     res.json({ message: 'ลบใบเสนอราคาเรียบร้อย' });
   } catch(e) { res.status(500).json({ error: e.message }); }
 });
 
-app.put('/api/quotations/:id/cancel', auth, role('owner','admin','manager'), async (req, res) => {
+app.put('/api/quotations/:id/cancel', auth, role('owner','admin','accountant'), async (req, res) => {
   try {
     await pool.query("UPDATE quotations SET status='cancelled' WHERE id=$1", [req.params.id]);
     res.json({ message: 'ยกเลิกใบเสนอราคาเรียบร้อย' });
   } catch(e) { res.status(500).json({ error: e.message }); }
 });
 
-app.delete('/api/invoices/:id', auth, role('owner','admin','manager'), async (req, res) => {
+app.delete('/api/invoices/:id', auth, role('owner','admin','accountant'), async (req, res) => {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
@@ -3256,7 +3256,7 @@ app.delete('/api/invoices/:id', auth, role('owner','admin','manager'), async (re
   } finally { client.release(); }
 });
 
-app.put('/api/invoices/:id/cancel', auth, role('owner','admin','manager'), async (req, res) => {
+app.put('/api/invoices/:id/cancel', auth, role('owner','admin','accountant'), async (req, res) => {
   try {
     await pool.query("UPDATE invoices SET status='cancelled' WHERE id=$1", [req.params.id]);
     res.json({ message: 'ยกเลิกใบแจ้งหนี้เรียบร้อย' });
