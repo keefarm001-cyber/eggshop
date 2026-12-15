@@ -2651,9 +2651,12 @@ app.get('/api/company-settings', auth, async (req, res) => {
 });
 
 app.put('/api/company-settings', auth, role('owner','admin'), async (req, res) => {
-  const { company_name, company_name_en, tax_id, address, phone, email, website, bank_name, bank_account, bank_account_name, invoice_note } = req.body;
-  await pool.query(`UPDATE company_settings SET company_name=$1,company_name_en=$2,tax_id=$3,address=$4,phone=$5,email=$6,website=$7,bank_name=$8,bank_account=$9,bank_account_name=$10,invoice_note=$11,updated_at=NOW()`,
-    [company_name, company_name_en, tax_id, address, phone, email, website, bank_name, bank_account, bank_account_name, invoice_note]);
+  const f = ['company_name','company_name_en','tax_id','address','phone','email','website','bank_name','bank_account','bank_account_name','invoice_note'];
+  const sets = [], vals = [];
+  // อัปเดตเฉพาะช่องที่ส่งมา — ช่องที่ไม่ส่งจะไม่ถูกล้างเป็นค่าว่าง
+  for (const k of f) if (req.body[k] !== undefined) { vals.push(req.body[k] === '' ? null : req.body[k]); sets.push(`${k}=$${vals.length}`); }
+  if (!sets.length) return res.status(400).json({ error: 'ไม่มีข้อมูลให้บันทึก' });
+  await pool.query(`UPDATE company_settings SET ${sets.join(',')},updated_at=NOW()`, vals);
   res.json({ message: 'บันทึกเรียบร้อย' });
 });
 
