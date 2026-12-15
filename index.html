@@ -2148,17 +2148,30 @@ async function showApprove(id,priceOnly=false){
     <div style="font-size:12px;color:var(--text-muted);margin-bottom:12px">${esc(rec.doc_no||'')} ${esc(rec.supplier_name||'')}</div>
     <div style="margin-bottom:14px"><label class="lbl">เลขที่เอกสารอ้างอิง (เช่น เลขที่ใบแจ้งหนี้ของซัพพลายเออร์)</label><input class="ctrl" id="apprRef" maxlength="60" value="${esc(rec.ref_doc_no||'')}" placeholder="ไม่บังคับ" style="margin-top:4px"></div>
     <div style="display:grid;gap:10px">
-      ${items.map(it=>`<div style="display:grid;grid-template-columns:1fr 160px;gap:12px;align-items:center">
-        <div style="font-size:13px">${esc(it.product_name)} <span style="color:var(--text-muted)">(${fmt.n(it.qty_unit)} ฟ.)</span></div>
-        <input type="number" class="ctrl appr-cost" data-id="${it.id}" placeholder="ราคา/ฟอง" step="0.01" min="0" value="${parseFloat(it.unit_cost)>0?parseFloat(it.unit_cost):''}" style="text-align:right">
+      <div style="display:grid;grid-template-columns:1fr 130px 120px;gap:12px;font-size:11px;font-weight:600;color:var(--text-muted)"><div>สินค้า</div><div style="text-align:right">ราคา/ฟอง</div><div style="text-align:right">รวม (บาท)</div></div>
+      ${items.map(it=>`<div style="display:grid;grid-template-columns:1fr 130px 120px;gap:12px;align-items:center">
+        <div style="font-size:13px">${esc(it.product_name)} <span style="color:var(--text-muted)">(${fmt.n(it.qty_unit)} ฟอง)</span></div>
+        <input type="number" class="ctrl appr-cost" data-id="${it.id}" data-qty="${it.qty_unit}" oninput="apprCalc()" placeholder="0.00" step="0.01" min="0" value="${parseFloat(it.unit_cost)>0?parseFloat(it.unit_cost):''}" style="text-align:right">
+        <div class="appr-line" style="text-align:right;font-weight:600">-</div>
       </div>`).join('')}
     </div>
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-top:14px;padding:12px 14px;background:var(--surface2);border-radius:10px"><div style="font-weight:600">รวมทั้งหมด <span style="font-size:12px;color:var(--text-muted)" id="apprQtyTot"></span></div><div id="apprTotal" style="font-size:20px;font-weight:700;color:var(--accent)">฿0.00</div></div>
     ${editing?'<div style="font-size:12px;color:var(--text-muted);margin-top:10px">การแก้ไขจะถูกบันทึกประวัติไว้ · ถ้าจ่ายเงินซัพพลายเออร์ไปแล้ว ต้องยกเลิกใบสำคัญจ่ายก่อน</div>':''}
     <button class="btn btn-primary" onclick="submitApprove(${id},${priceOnly})" style="width:100%;margin-top:16px">${priceOnly?'💾 บันทึกราคา (สต๊อกไม่เปลี่ยน)':'✅ เปิดใบรับสินค้าและตัดสต๊อก'}</button>
     </div></div>`;
+    apprCalc();
   }catch(e){toast(e.message,'error');}
 }
 
+function apprCalc(){
+  let tot=0,qty=0;
+  document.querySelectorAll('.appr-cost').forEach(inp=>{
+    const q=parseFloat(inp.dataset.qty)||0, c=parseFloat(inp.value)||0, line=q*c; tot+=line; qty+=q;
+    const l=inp.parentElement.querySelector('.appr-line'); if(l) l.textContent=c>0?fmt.b(line):'-';
+  });
+  const t=document.getElementById('apprTotal'); if(t) t.textContent=fmt.b(tot);
+  const e=document.getElementById('apprQtyTot'); if(e) e.textContent='('+fmt.n(qty)+' ฟอง)';
+}
 async function submitApprove(recvId,priceOnly=false){
   const items=[];
   document.querySelectorAll('.appr-cost').forEach(el=>{items.push({id:parseInt(el.dataset.id),cost_per_unit:parseFloat(el.value)||0});});
