@@ -612,7 +612,7 @@ tr:hover td{background:#fafafa}
       <div class="ph"><div><div class="pt">📦 ใบรับสินค้า (ใส่ราคา)</div><div style="font-size:12px;color:var(--text-muted)">ผู้จัดการกรอกใบรับสินค้าชั่วคราวมา → เจ้าของใส่ราคาและเปิดใบรับสินค้า</div></div>
         <div style="display:flex;gap:7px"><select class="ctrl" id="grBranch" onchange="renderGoodsReceipts()" style="width:160px"></select>
         <select class="ctrl" id="grStatus" onchange="renderGoodsReceipts()" style="width:190px"><option value="">ทุกสถานะ</option><option value="pre" selected>⏳ รอเปิดใบรับสินค้า</option><option value="approved">✅ เปิดใบรับสินค้าแล้ว</option><option value="cancelled">❌ ยกเลิก</option></select></div></div>
-      <div class="pb"><div class="card"><table><thead><tr><th>เลขที่</th><th>วันที่</th><th>สาขา/คลัง</th><th>ผู้จำหน่าย</th><th>ผู้กรอก</th><th>สถานะ</th><th class="c-right">มูลค่า</th><th></th></tr></thead><tbody id="grT"></tbody></table></div></div>
+      <div class="pb"><div class="card"><table><thead><tr><th>เลขที่</th><th>วันที่</th><th>สาขา/คลัง</th><th>ผู้จำหน่าย</th><th>เอกสารอ้างอิง</th><th>ผู้กรอก</th><th>สถานะ</th><th class="c-right">มูลค่า</th><th></th></tr></thead><tbody id="grT"></tbody></table></div></div>
     </div>
     <div class="page" id="page-receipt-vouchers">
       <div class="ph"><div class="pt">🧾 ใบเสร็จรับเงิน</div><div style="display:flex;gap:7px"><select class="ctrl" id="rcBranch" onchange="renderVouchers()" style="width:160px"></select><button class="btn btn-primary" onclick="showPayInvoiceModal()">+ รับชำระเงิน</button></div></div>
@@ -1213,7 +1213,7 @@ async function loadRecv(){
         <td style="${textStyle}">${r.branch_code||'-'}</td>
         <td style="${textStyle}">${r.supplier_name||'-'}</td>
         <td>${statusBadge}</td>
-        <td style="${textStyle}">${isO&&r.total_cost?fmt.b(r.total_cost):isO?'-':'***'}</td>
+        <td style="${textStyle}">—</td>
         <td>${r.photo_url?`<a href="${r.photo_url}" target="_blank" class="btn btn-info btn-sm">ดูรูป</a>`:'-'}</td>
         <td style="display:flex;gap:4px;flex-wrap:wrap">
           <button class="btn btn-secondary btn-sm" onclick="showRecvDetail(${r.id})">ดู</button>
@@ -2131,7 +2131,7 @@ async function saveRecv(){
 async function showRecvDetail(id){
   try{
     const items=await api.get('/stock/receipts/'+id+'/items');
-    const isO=['owner','admin'].includes(CU.role);
+    const isO=['owner','admin'].includes(CU.role)&&IS_BACK;   // ราคาแสดงเฉพาะในระบบบัญชี
     document.getElementById('MC').innerHTML=`<div class="modal-overlay" onclick="if(event.target===this)CM()"><div class="modal"><div class="mh"><div class="mt">📦 รายการใบรับสินค้า</div><button class="mc" onclick="CM()">✕</button></div>
     <table><thead><tr><th>สินค้า</th><th style="text-align:right">จำนวน (ฟอง)</th>${isO?'<th style="text-align:right">ราคา/หน่วย</th><th style="text-align:right">รวม</th>':''}</tr></thead>
     <tbody>${items.map(it=>`<tr><td>${it.product_name}</td><td style="text-align:right">${fmt.n(it.qty_unit)}</td>${isO?`<td style="text-align:right">${it.unit_cost?fmt.b(it.unit_cost):'-'}</td><td style="text-align:right;font-weight:600">${it.total_cost?fmt.b(it.total_cost):'-'}</td>`:''}</tr>`).join('')}</tbody>
@@ -2142,14 +2142,19 @@ async function showRecvDetail(id){
 async function showApprove(id,priceOnly=false){
   try{
     const items=await api.get('/stock/receipts/'+id+'/items');
-    document.getElementById('MC').innerHTML=`<div class="modal-overlay" onclick="if(event.target===this)CM()"><div class="modal" style="max-width:560px"><div class="mh"><div class="mt">💰 ใส่ราคาและอนุมัติ</div><button class="mc" onclick="CM()">✕</button></div>
-    <div style="display:grid;gap:8px">
-      ${items.map((it,i)=>`<div style="display:grid;grid-template-columns:1fr 120px;gap:8px;align-items:center">
-        <div style="font-size:13px">${it.product_name} <span style="color:var(--text-muted)">(${fmt.n(it.qty_unit)} ฟ.)</span></div>
-        <input type="number" class="ctrl appr-cost" data-id="${it.id}" placeholder="ราคา/ฟอง" step="0.01" min="0" style="text-align:right">
+    const rec=(BO.gr||[]).find(x=>x.id===id)||{};
+    const editing=priceOnly&&items.some(it=>parseFloat(it.unit_cost)>0);
+    document.getElementById('MC').innerHTML=`<div class="modal-overlay" onclick="if(event.target===this)CM()"><div class="modal"><div class="mh"><div class="mt">${editing?'✏️ แก้ราคาใบรับสินค้า':priceOnly?'💰 ใส่ราคา':'💰 ใส่ราคาและเปิดใบรับสินค้า'}</div><button class="mc" onclick="CM()">✕</button></div>
+    <div style="font-size:12px;color:var(--text-muted);margin-bottom:12px">${esc(rec.doc_no||'')} ${esc(rec.supplier_name||'')}</div>
+    <div style="margin-bottom:14px"><label class="lbl">เลขที่เอกสารอ้างอิง (เช่น เลขที่ใบแจ้งหนี้ของซัพพลายเออร์)</label><input class="ctrl" id="apprRef" maxlength="60" value="${esc(rec.ref_doc_no||'')}" placeholder="ไม่บังคับ" style="margin-top:4px"></div>
+    <div style="display:grid;gap:10px">
+      ${items.map(it=>`<div style="display:grid;grid-template-columns:1fr 160px;gap:12px;align-items:center">
+        <div style="font-size:13px">${esc(it.product_name)} <span style="color:var(--text-muted)">(${fmt.n(it.qty_unit)} ฟ.)</span></div>
+        <input type="number" class="ctrl appr-cost" data-id="${it.id}" placeholder="ราคา/ฟอง" step="0.01" min="0" value="${parseFloat(it.unit_cost)>0?parseFloat(it.unit_cost):''}" style="text-align:right">
       </div>`).join('')}
     </div>
-    <button class="btn btn-primary" onclick="submitApprove(${id},${priceOnly})" style="width:100%;margin-top:14px">${priceOnly?'💾 บันทึกราคา (สต๊อกถูกตัดไปแล้ว)':'✅ เปิดใบรับสินค้าและตัดสต๊อก'}</button>
+    ${editing?'<div style="font-size:12px;color:var(--text-muted);margin-top:10px">การแก้ไขจะถูกบันทึกประวัติไว้ · ถ้าจ่ายเงินซัพพลายเออร์ไปแล้ว ต้องยกเลิกใบสำคัญจ่ายก่อน</div>':''}
+    <button class="btn btn-primary" onclick="submitApprove(${id},${priceOnly})" style="width:100%;margin-top:16px">${priceOnly?'💾 บันทึกราคา (สต๊อกไม่เปลี่ยน)':'✅ เปิดใบรับสินค้าและตัดสต๊อก'}</button>
     </div></div>`;
   }catch(e){toast(e.message,'error');}
 }
@@ -2157,7 +2162,8 @@ async function showApprove(id,priceOnly=false){
 async function submitApprove(recvId,priceOnly=false){
   const items=[];
   document.querySelectorAll('.appr-cost').forEach(el=>{items.push({id:parseInt(el.dataset.id),cost_per_unit:parseFloat(el.value)||0});});
-  try{await api.post('/stock/receipts/'+recvId+(priceOnly?'/price':'/approve'),{items});toast(priceOnly?'บันทึกราคาเรียบร้อย':'เปิดใบรับสินค้าและตัดสต๊อกเรียบร้อย','success');CM();loadRecv();loadStock();}catch(e){toast(e.message,'error');}
+  const ref_doc_no=(document.getElementById('apprRef')||{}).value||'';
+  try{await api.post('/stock/receipts/'+recvId+(priceOnly?'/price':'/approve'),{items,ref_doc_no});toast(priceOnly?'บันทึกราคาเรียบร้อย':'เปิดใบรับสินค้าและตัดสต๊อกเรียบร้อย','success');CM();loadRecv();loadStock();}catch(e){toast(e.message,'error');}
 }
 
 
@@ -3168,12 +3174,12 @@ function renderGoodsReceipts(){
   const badge=r=>r.status==='cancelled'?'<span class="badge" style="background:#fee2e2;color:#dc2626">❌ ยกเลิก</span>':r.status==='pre'?'<span class="badge bw">⏳ รอเปิดใบรับสินค้า</span>':'<span class="badge bs">✅ เปิดใบรับสินค้าแล้ว</span>';
   el.innerHTML=rows.length?rows.map(r=>`<tr>
     <td style="font-family:'IBM Plex Mono',monospace;font-size:11px">${esc(r.doc_no||'PRE-'+r.id)}</td>
-    <td>${fmt.d(r.receipt_date||r.created_at)}</td><td>${esc(r.branch_code||'-')}</td><td>${esc(r.supplier_name||'-')}</td><td>${esc(r.created_by_name||'-')}</td>
+    <td>${fmt.d(r.receipt_date||r.created_at)}</td><td>${esc(r.branch_code||'-')}</td><td>${esc(r.supplier_name||'-')}</td><td>${esc(r.ref_doc_no||'-')}</td><td>${esc(r.created_by_name||'-')}</td>
     <td>${badge(r)}</td><td class="c-right">${r.total_cost?fmt.b(r.total_cost):'-'}</td>
     <td style="white-space:nowrap"><button class="btn btn-secondary btn-sm" onclick="showRecvDetail(${r.id})">ดู</button>
     ${r.status==='pre'?` <button class="btn btn-primary btn-sm" onclick="showApprove(${r.id})">💰 ใส่ราคา / เปิดใบรับสินค้า</button>`:''}
-    ${r.status==='approved'&&!(parseFloat(r.total_cost)>0)?` <button class="btn btn-primary btn-sm" onclick="showApprove(${r.id},true)">💰 ใส่ราคา (ตัดสต๊อกแล้ว)</button>`:''}
-    ${r.status!=='cancelled'?` <button class="btn btn-secondary btn-sm" style="color:var(--error);border-color:var(--error)" onclick="cancelReceipt(${r.id})">✕</button>`:''}</td></tr>`).join(''):'<tr><td colspan="8" style="text-align:center;color:var(--text-muted)">ไม่มีรายการ</td></tr>';
+    ${r.status==='approved'?` <button class="btn ${parseFloat(r.total_cost)>0?'btn-secondary':'btn-primary'} btn-sm" onclick="showApprove(${r.id},true)">${parseFloat(r.total_cost)>0?'✏️ แก้ราคา':'💰 ใส่ราคา'}</button>`:''}
+    ${r.status!=='cancelled'?` <button class="btn btn-secondary btn-sm" style="color:var(--error);border-color:var(--error)" onclick="cancelReceipt(${r.id})">✕</button>`:''}</td></tr>`).join(''):'<tr><td colspan="9" style="text-align:center;color:var(--text-muted)">ไม่มีรายการ</td></tr>';
 }
 
 // ---------- ใบเสร็จรับเงิน ----------
@@ -3358,7 +3364,7 @@ function renderPayables(){
   const rows=all.filter(x=>(!sf||x.supplier_name===sf)&&(!bf||String(x.branch_id)===bf)&&(st==='all'||(st==='open'?x.outstanding>0:x.outstanding<=0)));
   const vis=new Set(rows.map(x=>x.id));_apSel=new Set([..._apSel].filter(i=>vis.has(i)));
   document.getElementById('apT').innerHTML=rows.length?rows.map(x=>`<tr><td>${x.outstanding>0?`<input type="checkbox" ${_apSel.has(x.id)?'checked':''} onchange="apToggle(${x.id},this.checked)">`:''}</td>
-    <td style="font-family:'IBM Plex Mono',monospace;font-size:11px">${esc(x.doc_no||'-')}</td><td>${fmt.d(x.receipt_date)}</td><td>${esc(x.supplier_name)}</td><td>${esc(x.branch_code)}</td>
+    <td style="font-family:'IBM Plex Mono',monospace;font-size:11px">${esc(x.doc_no||'-')}${x.ref_doc_no?`<div style="color:var(--text-muted)">อ้างอิง ${esc(x.ref_doc_no)}</div>`:''}</td><td>${fmt.d(x.receipt_date)}</td><td>${esc(x.supplier_name)}</td><td>${esc(x.branch_code)}</td>
     <td class="c-right">${fmt.b(x.total_cost)}</td><td class="c-right">${fmt.b(x.paid)}</td><td class="c-right" style="font-weight:700;${x.outstanding>0?'color:var(--error)':''}">${fmt.b(x.outstanding)}</td>
     <td>${x.outstanding>0?`<button class="btn btn-secondary btn-sm" onclick="apPayOne(${x.id})">จ่ายใบนี้</button>`:'<span class="badge bs">จ่ายแล้ว</span>'}</td></tr>`).join(''):'<tr><td colspan="9" style="text-align:center;color:var(--text-muted)">ไม่มีรายการ</td></tr>';
   apUpdateSel(rows);
@@ -3410,7 +3416,7 @@ async function cancelSupPayment(id){
 async function printSupPayment(id){
   const p=(BO.aph||[]).find(x=>x.id===id); if(!p) return;
   await printDocument({docType:'receipt',docTitle:'ใบสำคัญจ่าย / Payment Voucher',docNo:p.doc_no,docDate:p.pay_date,contact:{business_name:p.supplier_name||'ซัพพลายเออร์'},
-    items:(p.items||[]).map(i=>({name:'ชำระค่าสินค้าตามใบรับสินค้า '+(i.doc_no||i.receipt_id),qty:1,unit:'',price:i.amount,amount:i.amount})),
+    items:(p.items||[]).map(i=>({name:'ชำระค่าสินค้าตามใบรับสินค้า '+(i.doc_no||i.receipt_id)+(i.ref_doc_no?' (อ้างอิง '+i.ref_doc_no+')':''),qty:1,unit:'',price:i.amount,amount:i.amount})),
     subtotal:p.total_amount,discount:0,total:p.total_amount,note:'จ่ายโดย '+(METHOD_TH[p.method]||p.method)+(p.note?' · '+p.note:''),statusStamp:p.status==='cancelled'?'ยกเลิก':'จ่ายแล้ว',statusColor:p.status==='cancelled'?'#dc2626':'#16a34a',signLabels:['ผู้รับเงิน','ผู้จ่ายเงิน']});
 }
 PAGE_LOADERS['payables']=loadPayables;
