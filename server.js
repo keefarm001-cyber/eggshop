@@ -4176,4 +4176,26 @@ app.put('/api/stock/receipts/:id/cancel', auth, role('owner','admin'), async (re
     const rec = await client.query('SELECT * FROM stock_receipts WHERE id=$1', [req.params.id]);
     if (!rec.rows.length) { await client.query('ROLLBACK'); return res.status(404).json({ error: 'ไม่พบเอกสาร' }); }
     const r = rec.rows[0];
-    if (r.status === 'cancelled') { await client.query
+    if (r.status === 'cancelled') { await client.query('ROLLBACK'); return res.status(400).json({ error: 'ยกเลิกแล้ว' }); }
+    const paidChk = await client.query("SELECT 1 FROM supplier_payment_items spi JOIN supplier_payments sp ON sp.id=spi.payment_id WHERE spi.receipt_id=$1 AND sp.status='active' LIMIT 1", [r.id]);
+    if (paidChk.rows.length) { await client.query('ROLLBACK'); return res.status(400).json({ error: 'ใบรับสินค้านี้จ่ายเงินซัพพลายเออร์แล้ว — ยกเลิกใบสำคัญจ่ายก่อน' }); }
+
+    // ถ้าอนุมัติแล้ว → reverse stock
+    if (r.status === 'approved') {
+      const items = await client.query('SELECT * FROM stock_receipt_items WHERE receipt_id=$1', [r.id]);
+      for (const it of items.rows) {
+        await client.query('UPDATE stock SET qty_unit=qty_unit-$1,updated_at=NOW() WHERE product_id=$2 AND branch_id=$3',
+          [it.qty_unit, it.product_id, r.branch_id]);
+        await client.query('INSERT INTO stock_movements (product_id,branch_id,movement_type,qty_change,ref_type,note) VALUES ($1,$2,$3,$4,$5,$6)',
+          [it.product_id, r.branch_id, 'out', it.qty_unit, 'cancel', 'ยกเลิกใบรับสินค้า '+r.doc_no]);
+      }
+    }
+
+    await client.query("UPDATE stock_receipts SET status='cancelled' WHERE id=$1", [r.id]);
+    await client.query('COMMIT');
+    res.json({ message: 'ยกเลิกเรียบร้อย' });
+  } catch(e) {
+    try { await client.query('ROLLBACK'); } catch(_) {}
+    res.status(500).json({ error: e.message });
+  } finally { client.release(); }
+});
